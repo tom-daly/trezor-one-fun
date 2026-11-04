@@ -4383,3 +4383,183 @@ CONSEQUENCE for the real-device chain:
 - All three chip tools are now firmware-boot-locked by default: investigate_chip
   (safe default), glitch1_rdp2_to_rdp1 (BOOT0-high default + refuse), glitch-2
   campaign (always BOOT0-high).
+
+## 2026-11-03 — chip-2 FULL 512 KB dump obtained; storage sectors confirmed erased (seed gone)
+Dump: `chips/chip-2/flash_fulldump.bin`, 524288 B (full 512 KB flash). It is NOT
+empty — but what fills it is firmware, not the seed.
+
+Sector fill map (byte-exact):
+- 0x08000000 (+16K) bootloader   -> has data (2.3% FF)
+- 0x08004000 (+16K) bootloader   -> has data (3.1% FF)
+- 0x08008000 (+16K) norcow sec2  -> 100.0% 0xFF  ERASED
+- 0x0800C000 (+16K) norcow sec3  -> 100.0% 0xFF  ERASED
+- 0x08010000..0x0807FFFF firmware -> has data (~1-1.6% FF)
+
+norcow magic scan over the whole image: NRC2 x2 @0x08049bd8/0x08049c8c, NRCW x1
+@0x08049c90 — ALL inside the 0x08040000 firmware sector = compiled-in magic
+constants in the storage code, NOT a live storage record. Zero norcow instances
+in sectors 2/3. Firmware headers present (TRZF/TRZR) confirming intact fw image.
+
+VERDICT (firm, supersedes nothing — reconfirms the erased-storage call): the
+encrypted seed lived in norcow sectors 2/3 and they are physically blanked to
+0xFF. A complete dump does not change this; it proves it. Erased NOR = 0xFF, no
+remanence. The seed is unrecoverable from chip-2. Fingerprint (intact fw +
+blanked sec2/3) matches the norcow_init wipe path triggered when the chip
+cold-booted stock firmware with a corrupted storage header after the pins were
+scrambled during extraction — exactly the no-firmware-boot doctrine's rationale.
+
+## 2026-11-03 — chip-t3 seated: confirmed RDP2; starting glitch-1 campaign
+investigate_chip.py (SAFE default, BOOT0 high / ST bootloader, firmware NOT run):
+  SWD attach FAILED 'Get IDCODE error'; UART autobaud silent.
+SWD-dead alone is ambiguous (RDP2 vs dead/mis-seated), so confirmed liveness
+independently: DMM on VCAP_1 (pin31) = 1.14 V -> core LDO regulating, chip ALIVE.
+=> SWD-dead on a LIVE chip = RDP2 (L2 fuses debug off). Not a dead chip.
+Proceeding to glitch1_rdp2_to_rdp1.py (BootROM option-byte RDP glitch, BOOT0 HIGH
+= system bootloader, no firmware exec, no erase). Defaults: 100MHz, ext 17000-18900
+step1, 8 samples/pt, repeat20, offset-45, STOP_ON_SUCCESS. Scope OFF the VCAP node.
+
+## 2026-11-03 — glitch-1 chip-t3: first run INVALID (scope was damping VCAP node)
+Launched glitch1 but the Siglent Ch1 probe was still teed on the VCAP glitch
+node -> every shot damped. ~first 100 shots all 'nolink' (fire OK, no SWD) but
+NOT representative. Stopped campaign, disarmed (glitch_hp/lp off, target_pwr off,
+chip in reset), user removing scope SMA. RELAUNCH clean with scope OFF the node.
+Reminder (CLAUDE.md): scope is measurement-only, NEVER on the glitch node during
+firing. Discard the campaigns/glitch1_*.csv from this damped run.
+
+## 2026-11-03 — glitch-1 chip-t3: run #2 (clean, scope off) stopped at 3076 shots
+ext swept 17000->17384 (170.0-173.8us) @100MHz, 8 samples/pt, offset -45,
+repeat 20, BOOT0 HIGH (bootloader, no fw). ALL 3076 shots 'nolink' (crowbar
+fires, SWD does not enumerate). Covered only ~20% of the 17000-18900 band; did
+NOT reach the historically-hot ~180us / ext~18000 zone before user stopped.
+No breakthrough, no false hits. Rig healthy. CSV in campaigns/glitch1_*.csv.
+NEXT when resumed: front-load ext ~17800-18200 (hot band) rather than linear
+from 17000, or sweep G1_OFFSET. Disarmed after stop.
+
+## 2026-11-03 — KRAKEN quote reconciles the misses; target = 170us-INTO-BOOTROM (ext~19400)
+User supplied Kraken/chip.fail primary text: "glitching at ~170us into BootROM
+execution re-enables JTAG/SWD (RDP1 behaviour); ~180us re-enables the integrated
+BootROM bootloader (RDP1 behaviour)." KEY: Kraken times from BOOTROM-EXEC START;
+our ext_offset times from NRST RELEASE, which is ~24us EARLIER (Replicant-measured
+rig gap, same CW-Lite+real-Trezor class). So:
+  Kraken 170us-into-BootROM (SWD) + ~24us rig gap  ~=  ext 19400 (194us from trigger)
+  = EXACTLY the Replicant empirical sweet spot. Independent confirmation.
+Explains prior misses: run#2 (ext17000-17384 = 170-173.8us from trigger) was only
+~146-150us into BootROM = ~24us TOO EARLY; run#3 (178-182us from trigger) =
+~154-158us into BootROM = still too early. Our success check = SWD enumerates, so
+170us-into-BootROM (SWD re-enable) is the PRIMARY target, NOT the 180us bootloader
+point. => sweep ext 19300-19800 (193-198us from trigger). If SWD miss, note the
+180us-into-BootROM bootloader point = ext ~20400 as a secondary (bootloader opens
+even if SWD doesn't).
+
+## 2026-11-03 — glitch-1 chip-t3: Kraken-band (193-198us) ALSO missed; 3 bands, ~11k shots, ZERO positive signal
+Run#4 ext 19300-19800 (193-198us = the 170us-into-BootROM SWD point + ~24us rig
+gap): 4008 shots, 0 success, 0 NO-FIRE. Now 3 ext bands tried (170-173.8, 178-182,
+193-198), ~11.3k shots, crowbar fires EVERY shot, SWD never opens, no false hits.
+CRITICAL GAP: scope is OFF the node, so we have NO positive confirmation the
+crowbar is landing an EFFECTIVE VCAP pull on chip-t3, and the trigger->BootROM
+gap is INHERITED from Replicant (~24us), never measured on OUR rig. Blind ext
+sweeping is now low-value. Leading hypotheses: (1) wrong ext because our real gap
+!= 24us -> MEASURE trigger/NRST/VCAP on scope; (2) crowbar too weak on this die ->
+scope confirms pull depth; (3) modern RDP2 Trezor needs the external weak-VCAP-
+feed topology (mkesenheimer v1.6.1+), not a bare crowbar -- FINDINGS external-feed
+research. Recommend: instrument before more sweeping.
+
+## 2026-11-03 (EOD) — STOPPED for the night; MORNING RESUME on chip-t3 glitch-1
+STATE: chip-t3 = confirmed RDP2 (SWD dead + VCAP 1.14V alive). glitch-1 fired 3
+clean ext bands tonight, ALL miss, crowbar fires every shot, SWD never opens:
+  run#2 170.0-173.8us | run#3 178-182us | run#4 193-198us (Kraken-reconciled)
+~11.3k shots, 0 success, 0 false hits. Rig DISARMED + powered off, chip in reset.
+Scope is OFF the VCAP node.
+DECISION PENDING (pick in the morning):
+  1. SCOPE MEASURE+VERIFY (recommended): scope on NRST+VCAP -> measure REAL
+     trigger->NRST-high->BootROM gap (we've only inherited Replicant's ~24us) AND
+     confirm the crowbar lands an effective VCAP pull. Converts blind->aimed.
+     Scope comes OFF before any firing (measurement-only discipline).
+  2. Broad coarse ext sweep 150-230us step5, low samples, to find the spot.
+  3. External weak-VCAP-feed topology (mkesenheimer v1.6.1+) -- rig build; may be
+     the real blocker for a modern RDP2 Trezor vs bare crowbar.
+  4. Keep sweeping ext blindly (low value, best band already covered).
+Uncommitted: this session's FINDINGS entries + chips/chip-t3/ logs. Fleet docs
+unchanged. No secrets added.
+
+## 2026-11-03 (EOD, cont.) — LIKELY ROOT CAUSE of the misses: WRONG RESET FRAME
+User asked: "glitch-1, power-on reset or just a reset?" -> we ran ALL 3 bands
+tonight in the DEFAULT 'nrst' frame = WARM NRST release, POWER STAYS ON. But every
+proven reference number is COLD-BOOT:
+  - Replicant (source of offset-45/rep20 AND 194-197us) = 'old' frame (VDD-ramp
+    cold boot), per FINDINGS "reboot_flush IDENTICAL to our G1_TRIGGER=old".
+  - Code note: "ext 170-189us is only proven HERE" (old frame).
+  - chip.fail/Kraken/mkesenheimer all trigger on VCAP/VDD RISE = power-on.
+Code header: "the three frames are DIFFERENT PHYSICAL INSTANTS and ext windows do
+NOT transfer." => our warm-NRST t=0 is a different instant than the cold-boot t=0
+the 170/180/194-197us windows were measured from. We swept the right numbers in
+the WRONG frame. Also first-principles: a warm NRST (power held) may not re-load
+the RDP latch from option bytes at all -> target window never reopens.
+MORNING PLAN (revised, do FIRST): re-sweep with G1_TRIGGER=old (matches Replicant
+exactly) or poweron, window 170-205us. WATCH: VCAPs ON -> POWER_OFF_MS=60 may be
+too short to discharge 2.2uF for a clean POR; bump G1_POWER_OFF_MS (try 200-500)
+or confirm rail drop on scope. This supersedes "scope-measure first" as the lead
+hypothesis (scope still useful to confirm cold-boot t=0 + pull depth).
+
+## 2026-11-03 (EOD, cont.) — glitch-1 DEFAULT changed to COLD POWER-ON RESET
+Per user: glitch-1 (RDP2->RDP1) must cold-boot, not warm-NRST. Edited
+glitch1_rdp2_to_rdp1.py:
+  - G1_TRIGGER default 'nrst' -> 'old' (cold power-cycle; NRST low while
+    unpowered, release, power on, trigger on VDD-ramp edge). Rationale: the RDP
+    latch is only (re)loaded from option bytes on a TRUE POR, so warm NRST never
+    reopens the window; and 'old' is the ONLY frame where 170-189us was proven.
+  - G1_POWER_OFF_MS default 60 -> 1000ms (VCAPs ~2.2uF hold core charge; need ~1s
+    off for a genuinely cold POR each shot).
+  - Firmware-boot guard + BOOT0-high unchanged (still bootloader-only, no wipe).
+  - Syntax checked OK. 'poweron'/'nrst' still available via G1_TRIGGER.
+TIME IMPACT: 1s dwell -> ~1.3s/shot. Full 170-189us x8 samples ~= 5-6h. MORNING:
+drop to 3-4 samples/pt for first pass (~2h) or narrow band; raise samples after a
+hit. This is now THE morning action: re-sweep 170-189us (ext 17000-18900) in the
+'old' cold frame (the proven window+frame finally matched).
+
+## 2026-11-03 (EOD, cont.2) — chip-t3 rig: VCAPs PULLED; glitch-1 tuned for range-find
+Per user: VCAP caps PULLED (none on pin31/47 now). Edited glitch1_rdp2_to_rdp1.py:
+  - Added RIG NOTE (caps pulled): crowbar pulls VCAP harder/faster (better
+    injection, likely why warm-NRST never bit); rail discharges instantly; no SRAM
+    remanence; VDD-ramp faster -> ext window may SHIFT vs caps-on, re-find it.
+  - G1_POWER_OFF_MS 1000 -> 200 (no caps to discharge; ~5x faster sweep).
+  - G1_SAMPLES 8 -> 3 (range-finding; raise after a hit).
+  - Fixed 2 STALE docstring lines that still said default boots firmware; now
+    correctly BOOT0 HIGH = ST system/ROM bootloader (NOT Trezor fw, NOT Trezor
+    flash bootloader). No-firmware-boot guard confirmed intact.
+  - (prior) G1_TRIGGER default 'old' cold frame.
+  Syntax OK. Net: ~0.5s/shot -> full 170-189us (ext 17000-18900) ~40min/pass.
+MORNING: cold 'old' frame, BOOT0 high, caps off, sweep ext 17000-18900 @3 samples.
+First HIT -> stop, raise samples, tighten band, then FPB/dump path.
+
+## 2026-11-03 (EOD, cont.3) — glitch-1 G1_TRIGGER frames RENAMED (clarity)
+Per user (the name 'old' said nothing): renamed the G1_TRIGGER values to say what
+they are. Default is now 'power'.
+  'old'     -> 'power'  (cold power-cycle, VDD-ramp edge; the proven 170-189us frame; DEFAULT)
+  'poweron' -> 'por'    (cold, internal POR-release edge)
+  'nrst'    =  'nrst'   (warm, power held; diagnostics)
+Back-compat alias kept: G1_TRIGGER=old|poweron still accepted (mapped). All
+comments/docstrings/banner updated; syntax OK. So anywhere earlier FINDINGS say
+G1_TRIGGER=old, read 'power'.
+
+## 2026-11-03 (EOD, cont.4) — glitch-1 code review: 6 findings fixed
+Reviewed glitch1_rdp2_to_rdp1.py end-to-end (the tool we fire next). Fire logic
+(trigger frames, arm ordering, not-capture() NO-FIRE check) was correct. Fixed:
+  F0 (real bug): on SUCCESS the finally->teardown() cut target_pwr + dis(), which
+     KILLS the transient RDP1 window (survives only while powered). Now teardown
+     takes hold=; on success HELD=True -> crowbar disarmed, rail HELD UP, process
+     BLOCKS (sleep loop) to keep power on so SWD stays open for a follow-on flash
+     dump. Ctrl-C releases but leaves power UP. (Also fixed F6: target_pwr=False,
+     was invalid 'high_z'.)
+  F1: swd_check docstring claimed firmware .bss/hardware_salt in the SRAM dump -
+     false under BOOT0-high (only ST bootloader ran). Now: dump ENTIRE 128KB RAM,
+     no assumptions, interpret later (per user).
+  F2: CSV writer's file was never closed/flushed -> tail lost on every kill. Now
+     capture handle, flush() per shot (durable), close() in finally.
+  F3: docstring G1_POWER_OFF_MS default 1000 -> corrected to 200.
+  F4: WIRING/TIMING block described warm-NRST t=0; rewritten for the default
+     'power' (VDD-ramp) frame + note that ext windows don't transfer.
+  F5: stale "CW handle freed before each SWD attempt" -> corrected (CW/ST-Link
+     are separate USB; CW stays open).
+Syntax OK. BEHAVIOUR CHANGE TO REMEMBER: a successful run now HANGS on purpose
+(holding power); reconnect ST-Link from another terminal to dump flash.
