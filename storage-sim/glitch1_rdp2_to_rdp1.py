@@ -78,6 +78,15 @@ SAMPLES  = int(os.environ.get('G1_SAMPLES', 3))   # 3/pt while range-finding; ra
 REPEAT   = int(os.environ.get('G1_REPEAT', 20))
 WIDTH    = int(os.environ.get('G1_WIDTH', 40))           # inert in enable_only
 OFFSET   = int(os.environ.get('G1_OFFSET', -45))
+# Pulse-depth set. In enable_only, REPEAT (clock cycles @ CLKGEN) is the real
+# pulse-length/depth knob (WIDTH is inert). On the caps-pulled rig the scope
+# calibration (FINDINGS 2026-11-11) showed REPEAT=20 craters VCAP to -1.76V
+# (reset-grade) while REPEAT~2-3 gives a gentle ~0-0.7V dip. G1_REPEAT_SET lets
+# one sweep interleave several depths across the per-point samples, e.g.
+# G1_REPEAT_SET=1,2,3 fires repeat 1 then 2 then 3 at each ext point. If unset,
+# every sample uses REPEAT. SAMPLES is overridden to len(REPEATS) when set.
+_rs = os.environ.get('G1_REPEAT_SET')
+REPEATS  = [int(x) for x in _rs.split(',')] if _rs else [REPEAT] * SAMPLES
 # The TIO that is wired to NRST (pin 7). It both drives reset low and triggers
 # the glitch on its own release edge - one pin, no separate sense wire.
 NRST     = os.environ.get('G1_NRST', 'tio4').lower()
@@ -121,6 +130,9 @@ TRIGGER  = os.environ.get('G1_TRIGGER', 'power').lower()
 # safe cold boot and keeps the sweep ~5x faster. If the caps go back on, raise
 # this to ~1000ms (or set G1_POWER_OFF_MS).
 POWER_OFF_MS = float(os.environ.get('G1_POWER_OFF_MS', 200))  # power-off dwell (caps pulled)
+# After power returns (chip HELD in reset), let the rails settle before the
+# driven NRST release. Short - the caps are pulled so the rails are up fast.
+RESET_SETTLE = float(os.environ.get('G1_RESET_SETTLE_MS', 50)) / 1000.0
 USB_RESET = '/home/tdaly/.cwvenv/usb_reset'
 
 scope = None
@@ -170,11 +182,17 @@ def setup_scope():
 
 def reboot_flush():
     """Reset the chip and arm the glitch on the t=0 edge.
-    'power' mode (DEFAULT): the EXACT sequence of scripts/1-recon_glitch_trace.py
-      (1-trezor_fun, ext-17000-first-try 2026-10-11): full power-cycle - NRST
-      asserted low while UNPOWERED, released, THEN power returns - t=0 is the
-      first rising edge as the rails come up (VDD-ramp frame). ext 170-189us is
-      only proven HERE.
+    'power' mode (DEFAULT): true COLD boot with a DRIVEN NRST release. Power
+      OFF (cold), NRST held gpio_low through the power-up so the chip waits in
+      reset as the rails come up, then NRST is DRIVEN gpio_high = a sharp,
+      full-swing rising edge = t=0. BootROM starts ~us after the release, so ext
+      170-189us maps to "~170-189us into BootROM" (Kraken).
+      *** 2026-11-11: this REPLACED a `high_z` release. Through the TIO4->
+      breadboard->pin7 path the pull-up only dragged NRST to ~1V on a slow RC
+      ramp that never crossed the CW trigger threshold, so the glitch NEVER
+      FIRED (scope-confirmed: no crowbar notch). The driven edge snaps to 3.7V
+      and the crowbar fires deterministically at the commanded ext. See FINDINGS
+      2026-11-11. ***
     'por' mode: full power-cycle; NRST left floating so the chip's internal POR
       holds it low then releases on power-up - that POR-release rising edge is
       t=0 (true cold boot, same frame as mkesenheimer's VCAP-rise trigger).
@@ -182,12 +200,13 @@ def reboot_flush():
       release rising edge (CW senses it on the NRST pin) is t=0.
     Either way the glitch fires ext_offset cycles after t=0."""
     if TRIGGER == 'power':
-        scope.io.target_pwr = False           # power off
-        setattr(scope.io, NRST, 'gpio_low')   # NRST low while unpowered
-        time.sleep(POWER_OFF_MS / 1000.0)
+        scope.io.target_pwr = False           # cold: power OFF
+        setattr(scope.io, NRST, 'gpio_low')   # assert reset
+        time.sleep(POWER_OFF_MS / 1000.0)     # discharge (caps pulled -> fast)
+        scope.io.target_pwr = True            # power ON while HELD in reset
+        time.sleep(RESET_SETTLE)              # rails settle, chip waits in reset
         scope.arm()
-        setattr(scope.io, NRST, 'high_z')     # release BEFORE power returns
-        scope.io.target_pwr = True            # rails rise -> edge -> trigger
+        setattr(scope.io, NRST, 'gpio_high')  # DRIVEN release: sharp edge = t=0
     elif TRIGGER == 'por':
         setattr(scope.io, NRST, 'high_z')     # let the chip's POR own NRST
         scope.io.target_pwr = False           # power OFF (cold)
@@ -280,45 +299,80 @@ def main():
     print(f'clkgen={CLKGEN/1e6:g}MHz  NRST(drive+trigger)={NRST}  '
           f'BOOT0={"HIGH(bootloader)" if BOOT0_HI else "low(firmware)"}')
     print(f't=0 frame: {TRIGGER}'
-          + ('  (cold power-cycle, VDD-ramp edge - the ONLY frame where '
-             '170-189us is proven)'
+          + ('  (cold boot, DRIVEN NRST release = sharp t=0; ext maps to '
+             'us-into-BootROM)'
              if TRIGGER == 'power' else
              '  (cold POR-release edge - BootROM start)' if TRIGGER == 'por'
              else '  (warm NRST release)'))
     print(f'ext {EXT_MIN}-{EXT_MAX} ({EXT_MIN/ (CLKGEN/1e6):.0f}-{EXT_MAX/(CLKGEN/1e6):.0f}us) '
-          f'step {EXT_STEP}  offset {OFFSET} repeat {REPEAT} (width {WIDTH} inert)')
+          f'step {EXT_STEP}  offset {OFFSET} repeat set={REPEATS} '
+          f'({len(REPEATS)} samp/pt, width inert)')
     print('success = SWD enumerates.  *** confirm the wiring block first ***')
     print('=' * 68)
     scope = setup_scope()
+
+    # --- FIRE SELF-TEST (2026-11-11) -------------------------------------
+    # The ~17k earlier misses were NO-OPS: a high_z NRST release never crossed
+    # the trigger threshold, so the glitch never fired, yet the sweep ground on.
+    # Prove the trigger actually fires BEFORE committing to a long sweep.
+    print('[.] fire self-test (does the glitch trigger?) ...', flush=True)
+    st_fired = 0
+    for _ in range(4):
+        reboot_flush()
+        time.sleep(0.15)
+        if trig_fired() is True:
+            st_fired += 1
+        time.sleep(COOLDOWN)
+    print(f'[.] self-test: {st_fired}/4 shots fired', flush=True)
+    if st_fired == 0:
+        teardown()
+        sys.exit('\n' + '!' * 70 +
+                 '\nABORT: the glitch did NOT fire on any self-test shot - the '
+                 'trigger\nedge is not reaching the CW (dead/slow NRST). Fix the '
+                 'trigger path\nbefore sweeping (a driven NRST edge, direct '
+                 'TIO4->pin7 wire). See\nFINDINGS 2026-11-11.\n' + '!' * 70)
+
     os.makedirs('campaigns', exist_ok=True)
     logp = os.path.join('campaigns', f'glitch1_{datetime.now():%Y%m%d_%H%M%S}.csv')
     logf = open(logp, 'w', newline='')
     lw = csv.writer(logf)
-    lw.writerow(['shot', 'ext_offset', 'us_after_reset', 'result', 'info'])
+    lw.writerow(['shot', 'ext_offset', 'us_after_reset', 'repeat', 'result', 'info'])
     logf.flush()
 
-    shot = 0; ok_n = 0; no_trig = 0
+    shot = 0; ok_n = 0; no_trig = 0; run_nofire = 0; abort = False
     try:
         for ext in range(EXT_MIN, EXT_MAX + 1, EXT_STEP):
+            if abort:
+                break
             scope.glitch.ext_offset = ext
             us = ext / (CLKGEN / 1e6)
-            for _ in range(SAMPLES):
+            for rpt in REPEATS:
                 shot += 1
+                scope.glitch.repeat = rpt     # per-sample pulse depth
                 reboot_flush()
                 time.sleep(0.15)
                 fired = trig_fired()          # None = unknown, False = NO-FIRE
                 if fired is False:
                     no_trig += 1
+                    run_nofire += 1
+                else:
+                    run_nofire = 0
+                if run_nofire >= 60:           # trigger died mid-sweep
+                    print('\n[!] 60 consecutive NO-FIRE - trigger stopped firing; '
+                          'aborting so this does not become another silent no-op '
+                          'run (see FINDINGS 2026-11-11).', flush=True)
+                    abort = True
+                    break
                 ok, info = swd_check()
                 trig_note = '' if fired else (' NO-FIRE' if fired is False
                                               else ' trig?')
-                lw.writerow([shot, ext, round(us, 1),
+                lw.writerow([shot, ext, round(us, 1), rpt,
                              'SUCCESS' if ok else 'nolink',
                              (info if ok else 'NO-FIRE' if fired is False
                               else 'trig?') if not ok else info])
                 logf.flush()                  # durable per-shot (survives a kill)
                 print(f'  [{datetime.now():%H:%M:%S}] #{shot} ext={ext} '
-                      f'({us:.1f}us) -> {"SUCCESS" if ok else "nolink"}'
+                      f'({us:.1f}us) rep={rpt} -> {"SUCCESS" if ok else "nolink"}'
                       f'{trig_note}'
                       + (f'  {info}' if ok else ''), flush=True)
                 if ok:

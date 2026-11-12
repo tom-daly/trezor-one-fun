@@ -2443,6 +2443,10 @@ pure INPUT (trigger). reboot_flush() power-cycles (target_pwr off 50ms -> on);
 the chip's own POR holds NRST low then releases it, and that NRST rising edge
 on TIO4 fires the glitch. ext_offset is measured from the NRST release = the
 BootROM start, so the 170-189us option-byte window stays valid. The 2-wire
+-> SUPERSEDED by 2026-11-12 "SCOPE MEASUREMENT: band was ~150us too late":
+   the 170-189us anchor was wrong (folded in a power-on rail ramp that happens
+   before the campaign's reset-release t=0). Correct target is the EARLY window
+   ~10-40us (Replicant's RDP check ~24us). Scope-confirmed BootROM at t=0.
 active-drive path (RESET_DRIVE=nrst|tioN) is kept for a future bench but needs a
 second reset wire we don't have. setup_scope() forces the trigger line high_z
 (pure input). Compiles clean.
@@ -4563,3 +4567,198 @@ Reviewed glitch1_rdp2_to_rdp1.py end-to-end (the tool we fire next). Fire logic
      are separate USB; CW stays open).
 Syntax OK. BEHAVIOUR CHANGE TO REMEMBER: a successful run now HANGS on purpose
 (holding power); reconnect ST-Link from another terminal to dump flash.
+
+## 2026-11-04 — glitch-1 cold `power` frame, full 170–189µs sweep: COMPLETE MISS (5703 shots)
+
+First full campaign in the corrected COLD power-cycle frame (`G1_TRIGGER=power`,
+VDD-ramp edge). This is the frame where Kraken/Replicant's 170–189µs windows are
+proven — all prior ~11k misses were in the warm `nrst` frame and are discounted.
+
+- Config: CLKGEN 100e6, EXT 17000→18900 step 1 (170.0–189.0µs), SAMPLES 3/point,
+  REPEAT 20, WIDTH 40, OFFSET -45, NRST tio4, BOOT0 HIGH (ST system bootloader),
+  caps PULLED on VCAP, STOP_OK=1.
+- Result: **5703 shots, 0 SUCCESS, 0 NO-FIRE.** Crowbar fired on every single
+  shot (trigger caught 5703/5703) — injection path is healthy end to end.
+- Covered both Kraken marks cleanly: 170µs SWD re-enable (ext 17000) and 180µs
+  bootloader re-enable (ext 18000), plus the full band up to 189µs.
+- CSV: campaigns/glitch1_20261103_232218.csv. Live log: chips/chip-t3/glitch1_live.log.
+
+INTERPRETATION / what this rules out:
+- NOT a frame problem (we are now in the proven cold frame) and NOT a fire
+  problem (0 no-fires; crowbar out every shot).
+- A clean full-band miss with healthy injection points at the PULSE SHAPE or the
+  TIME-ORIGIN ASSUMPTION, not the search range:
+  1. OFFSET/WIDTH: fixed at Replicant's offset -45 / width 40. Caps PULLED changes
+     the VCAP crowbar dynamics (pulls harder/faster, no reservoir) — the dip that
+     lands RDP1 on Replicant's capped rig may now be too deep (chip resets/browns
+     out = nolink) or too shallow. This is the #1 suspect: offset/width need their
+     own sweep on THIS caps-pulled rig before trusting a single (offset,width).
+  2. TRIGGER→BootROM GAP: our ext 170–189µs assumes Replicant's ~24µs
+     trigger→BootROM-exec gap. If chip-t3's gap differs, the true 170–189µs-into-
+     BootROM window sits at a different ext and we swept the wrong 20µs slice.
+- NEXT (not yet run, pending owner go): either (a) a 2-D offset×width sweep at a
+  couple of fixed ext points near 18000, or (b) re-measure the trigger→BootROM
+  gap on-scope to re-anchor ext, before widening the ext band again.
+
+## 2026-11-11 — ROOT CAUSE of the 5703-shot miss: the glitch was NOT FIRING (high-z NRST release never triggers)
+
+Scope characterization of chip-t3 cold boot (Ch1=VCAP core rail, Ch2=NRST/TIO4,
+Siglent @ 50-500us/div). THE decisive finding of the campaign.
+
+SETUP NOTE: the NRST trigger path runs TIO4 -> breadboard -> pin 7 (user
+confirmed). Breadboard R+C is in series with the trigger net.
+
+OBSERVATIONS (all cold power-cycle, 1s off, caps pulled):
+- VCAP power-on is a CLEAN SHARP RISE: 0.6V @ +0.07us, 1.1V @ +0.40us (~0.34us
+  edge). Reliable, repeatable t=0 landmark.
+- NRST with the campaign's `high_z` RELEASE (power frame releases NRST to high_z
+  and lets the pull-up drag it up): slow RC creep, reaches only ~1.0V across a
+  14ms window, NEVER cleanly crosses 1.5V. Through the breadboard the pull-up is
+  too weak / RC too long.
+- MARKER TEST A (high_z release, crowbar armed, ext=18000=180us, w40 off-45
+  rep20): scope on VCAP, 7ms window -> NO crowbar notch anywhere (deepest dip
+  1.20V vs 1.345V steady). **The glitch did NOT fire.**
+- MARKER TEST B (DRIVEN release: hold NRST gpio_low through power-up, then snap
+  gpio_high for a push-pull full-swing edge; same ext=18000): NRST snaps to
+  3.7-4.0V sharp; **VCAP CRATERS to -1.76V @ t=177.9us** = a clean deep crowbar
+  notch at exactly the commanded ext (180us - 0.45us offset - threshold skew).
+  CW capture()=fired, scope caught it. Followed by brownout-recovery ringing
+  ~+250us. Crowbar + timing chain + ext mapping all PERFECT.
+
+CONCLUSION:
+- The crowbar, clkgen, ext timing, and VCAP injection are all healthy and
+  DETERMINISTIC when triggered on a clean edge.
+- The campaign's `power` frame releases NRST to `high_z`; through the breadboard
+  it ramps to only ~1V and does not reliably cross the CW ext-trigger threshold,
+  so the glitch fired unreliably / not at all. The 5703 "misses" (and the
+  earlier ~11k) were largely NO-OPS. The capture()-based NO-FIRE check did not
+  flag them (open item: why it reported 0 NO-FIRE - verify its ADC-trigger
+  threshold vs the glitch ext-trigger threshold).
+- FIX: trigger the glitch on a DRIVEN NRST edge (gpio_high), not a high_z
+  release. Reset frame becomes: cold power OFF (1s) -> power ON with NRST held
+  gpio_low (chip in reset as rails come up) -> arm -> snap NRST gpio_high = sharp
+  t=0. This is still a true cold boot (RDP latch reloads from option bytes) AND
+  gives a clean, fast, repeatable trigger. BootROM starts within ~us of the
+  release, so ext 170-189us maps to "~170-189us into BootROM" (Kraken) directly.
+
+NEXT: update glitch1_rdp2_to_rdp1.py 'power' frame to the DRIVEN-release
+sequence, re-run the 170-189us sweep - this time the shots actually fire. Keep
+the scope OFF VCAP during the real campaign (it damps injection; here it was
+diagnostic only). Also physically: a direct TIO4->pin7 wire (remove breadboard)
+would further sharpen the trigger.
+
+## 2026-11-11 (eve) — FIRST REAL 170-189us sweep (driven NRST edge): clean miss, 0 NO-FIRE
+
+After the driven-release fix (glitch now fires deterministically), re-ran the
+full 170-189us band. THIS is the first trustworthy sweep - every shot fired.
+
+- Driven `power` frame (cold OFF 200ms -> power ON held in reset -> settle 50ms
+  -> arm -> NRST gpio_high = sharp t=0). Fire self-test 4/4 at start.
+- ext 17000-18900 step1, 3 samp/pt, off -45, w40, rep20 = 5703 shots.
+- Result: 5703 shots, 0 SUCCESS, **0 NO-FIRE** (crowbar out every shot, verified
+  by trig_fired + the earlier scope notch at 178us).
+  CSV: campaigns/glitch1_20261111_200001.csv.
+
+INTERPRETATION: the full Kraken "170-189us into BootROM" band, fired for real,
+yields no RDP2->RDP1. With firing now proven, the remaining suspects are:
+  1. JITTER on t=0: NRST trigger still hops through a breadboard (TIO4->bb->pin7).
+     Shot-to-shot jitter smears ext across the true (possibly narrow) window.
+     -> user is replacing it with a DIRECT TIO4->pin7 wire. Re-run next.
+  2. PULSE SHAPE: offset -45 / width 40 are Replicant's CAPPED-rig values; caps
+     are pulled here -> dip may be too deep/shallow. Needs an offset x width
+     sweep at a couple of fixed ext if the direct-wire re-run still misses.
+  3. EXT BAND: BootROM-start anchor is an estimate; widen beyond 170-189us.
+NEXT: direct-wire re-run (lower jitter) first, then (if miss) offset/width sweep.
+
+## 2026-11-11 (late) — PULSE CALIBRATION: repeat=20 CRATERS the caps-pulled rail; repeat=2 is the gentle dip
+
+In enable_only (crowbar) mode, WIDTH is INERT - the pulse length is REPEAT
+clock cycles (10ns each @100MHz). The campaign ran REPEAT=20 = 200ns the whole
+time. Scope on VCAP (CH1), driven-NRST cold boot, crowbar at ext=18000, triggered
+on the VCAP dip itself (CH1 falling 0.95V). Dip depth vs REPEAT:
+  REPEAT=1  (10ns):  dip stays >0.95V        (too shallow)
+  REPEAT=2  (20ns):  dip to  0.68V           <-- GENTLE, target regime
+  REPEAT=4  (40ns):  dip to -0.44V           (below ground, too hard)
+  REPEAT=8  (80ns):  dip to -1.76V           (crater)
+  REPEAT=20 (200ns): dip to -1.76V           (crater - campaign value)
+Idle VCAP ~1.30V.
+
+CONCLUSION: Replicant's REPEAT=20 was tuned WITH VCAP caps (caps limit collapse
+rate/depth). Caps PULLED here -> the same 200ns short drives VCAP to -1.76V (below
+ground) = a brutal reset-grade glitch, NOT the subtle single-instruction
+corruption that flips the RDP read. This is almost certainly why every real shot
+missed: the chip was being reset, not glitched. The useful regime is REPEAT 2-3
+(dip ~0.0-0.7V). REPEAT=1 too weak, REPEAT>=4 too hard.
+
+NEXT: sweep ext 170-189us at REPEAT=2 (then 3, then 1) - the gentle pulse.
+Scope screenshots: chips/chip-t3/repeatcal_R{2,4,8,20}.png.
+
+## 2026-11-11 (late+1) — repeat=2 sweep: clean miss; switching to interleaved repeat 1/2/3
+
+repeat=2 (gentle 0.68V dip), ext 170-189us step1, 3 samp/pt = 5703 shots: 0
+SUCCESS, 0 NO-FIRE. CSV campaigns/glitch1_20261111_212502.csv. So neither the
+crater (rep20) nor the gentle dip (rep2) hit the band.
+Added G1_REPEAT_SET so one sweep interleaves depths across the per-point samples
+(enable_only: REPEAT is the depth knob). NEXT: G1_REPEAT_SET=1,2,3 over 170-189us
+= all three depths at every ext point in one ~2h pass.
+
+## 2026-11-12 (early) — interleaved repeat 1/2/3 sweep: clean miss across full band
+
+G1_REPEAT_SET=1,2,3, ext 170-189us step1, driven NRST release, offset -45.
+5703 shots = all three gentle depths (rep1 ~shallow, rep2 ~0.68V dip, rep3 deeper)
+at EVERY ext point. Result: 0 SUCCESS, 0 NO-FIRE (every shot fired), 100% nolink.
+CSV campaigns/glitch1_20261111_224630.csv.
+
+RULES OUT (given firing is now proven deterministic on the driven edge):
+- pulse DEPTH within the gentle regime (rep 1,2,3) is not the missing variable
+  across 170-189us. Combined with the earlier rep20 crater miss and rep2 miss,
+  depth 1..20 at this band all miss.
+- firing is not the issue (0 NO-FIRE over 5703 shots).
+
+REMAINING SUSPECTS (nothing tuned yet):
+1. EXT BAND. 170-189us was anchored to "BootROM start" via the cold-boot scope
+   timeline, but the RDP option-byte read may sit outside this 20us window. The
+   band is the least-validated assumption — widen it (both earlier and later).
+2. OFFSET (-45, sub-cycle fine position) is untouched from Replicant's caps-on
+   recipe and may need sweeping.
+3. The success criterion itself (SWD enum of IDCODE) — verify swd_check sees a
+   known-good RDP1 chip if one is available; low priority.
+
+NEXT (awaiting operator call on which knob): most likely widen ext band well
+beyond 170-189us at rep2-3, OR 2-D sweep offset at a few fixed ext points.
+
+## 2026-11-12 — SCOPE MEASUREMENT: band was ~150us too late (BootROM starts at t=0, not 170us)
+
+Took clean boot-timeline captures (NO glitch): C1=VCAP, C2=NRST moved to the
+TIO4/NRST breadboard node, scope triggered on NRST(C2) rising = campaign t=0.
+Driven cold frame (rails pre-settled via the 50ms RESET_SETTLE, then sharp
+gpio_high release). 500 MSa/s.
+Screenshots: chips/chip-t3/boot_timeline_{wide,early,target}.png.
+
+OBSERVATIONS:
+- NRST edge clean at t=0 (settles full-swing ~+4us). Campaign t=0 confirmed.
+- VCAP is ALREADY regulated ~1.2-1.3V throughout (never ramps from 0) because
+  rails are pre-settled and the chip is just held in reset. So the window is NOT
+  gated by a slow core rail coming up.
+- At 5us/div (target.png): VCAP is a FLAT smooth line BEFORE t=0 (reset held,
+  idle) and breaks into clear RIPPLE right after the NRST edge settles. That
+  ripple = the core executing BootROM (instruction/flash bus activity).
+  => BootROM execution begins within a few us of NRST release.
+
+CONCLUSION (big one): the glitch target - the BootROM RDP option-byte check,
+which VoidStar Replicant puts at ~24us after reset - lives in the EARLY window
+(single-digit to few-tens of us), NOT at 170-189us. Every campaign this session
+fired ~150us too late.
+Reconciliation of the old 170-189us anchor: it folded in a ~150us cold-POWER-ON
+rail ramp (t=0 = power edge). But the campaign's reboot_flush waits RESET_SETTLE
+(50ms) after power-on, THEN releases NRST, and ext_single triggers on that NRST
+edge - so the campaign t=0 is a rails-up reset-release and BootROM runs
+immediately. The 150us ramp happens 50ms BEFORE t=0 and is irrelevant to ext.
+-> the 2026-11-11 "170-189us = BootROM start" entries are SUPERSEDED: wrong frame.
+
+VCAP quality in the early window is identical to 170us (regulated 1.3V), so the
+calibrated gentle depths (rep 2-3) apply unchanged - just at the right offset.
+
+NEXT: sweep the EARLY window. Proposal: ext ~1000-4000 (10-40us) step 1, rep2
+(calibrated gentle), 1 samp/pt ~3000 shots ~50min, centered on Replicant's 24us
+(ext 2400). If clean miss, widen to 0-80us and/or interleave rep 1/2/3.
