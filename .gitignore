@@ -3,6 +3,8 @@ __pycache__/
 *.pyc
 # Dump/output artifacts
 *.bin
+# ...except the prebuilt FPB payload/test firmware in the joegrand archive
+!docs/archive/stm32-fault-injection/notebooks/bin/*.bin
 *.hex
 *.dump
 *.npz
