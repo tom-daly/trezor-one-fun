@@ -5266,3 +5266,69 @@ dump. KEY CORRECTIONS to our prior conclusions:
    with the DP still powered. Our stage2 was too minimal and likely still had the DP engaged.
 ACTION: port their notebook flow to our CW-Lite (VCAP-rise anchor instead of Husky SAD) + ST-Link,
 using their payload_f2.bin. This is the real, proven path; dead BOOT1 no longer blocks us.
+
+## 2026-11-16 — joegrand REPO FULLY DECODED: payload mechanism + two BIG corrections
+Archive: docs/archive/stm32-fault-injection/ (notebooks 3a=EMFI, 3b=VFI+FPB,
+source/stm32-payload). The payload IS the FPB attack (start.S credits
+picopwner/lolwheel/xobs). NO host-side FPB code exists in the notebooks - by design:
+
+PAYLOAD MECHANISM (payload_f2.bin @ 0x20000000, written via debugger after
+downgrade):
+- vtable at 0x20000000: [0]=SP=0x20001000, [1]=_stage1, [0x20/4]=_stage2.
+- STAGE1 (entered once): arms FPB (FP_CTRL=3, FP_REMAP=0x20, FP_COMP0=0x05 =
+  alias-addr 0x00000004 | EN), sets VTOR to SRAM vtable, runs main_stage1.
+  So the FIRST entry into stage1 comes from SRAM BOOT: downgrade2 sets
+  BOOT0=1 + BOOT1=1 (tio3=True = SRAM boot request) + power-cycle glitch at the
+  same RDP-check offset -> check faulted -> SRAM boot ALLOWED -> CPU fetches
+  reset vector from 0x20000000 = payload vtable. SRAM survives the 1.5 ms
+  power cut (ms-class retention, no freeze spray needed).
+- STAGE2 (persistent): every later NRST soft reset boots FLASH; the CPU's
+  reset-vector fetch (alias 0x00000004, = 0x08000004 with BOOT0 low) is FPB-
+  REMAPPED to 0x20000020/4 = _stage2 (FPB lives in the debug domain - survives
+  NRST, dies only on power cycle) -> payload runs again. Host handshakes 0x55
+  autobaud -> CMD_READ(0x01)/DUMPALL/CMD_READCRC(0x04, zlib crc32 verify).
+- NET RESULT: TWO glitches total for a full extraction - glitch 1 = downgrade
+  (JTAG opens, verified by IDCODE), glitch 2 = SRAM-boot stage1 entry (arms
+  FPB). Every dump afterwards is glitch-free until the next power cycle.
+- Payload reads FLASH/OTP 0x1FFF7860 (32B)/UID 0x1FFF7A10 (12B, Trezor word-
+  reversed) BY CPU CODE with debugger closed -> OTP/UID/salt problem solved in
+  one payload; CPU reads work at behavioral-L1 (flash interface thinks L1),
+  SWD reads stay blocked - explains our glitched-RDP1 hardfault (we tried SWD
+  reads; JG never does).
+
+CORRECTION 1 (supersedes "rebooting re-reads 0xCC and re-locks"): the
+downgraded state PERSISTS ACROSS NRST SOFT RESETS. 3a cell 45: "This access
+persists through regular soft resets. However, if a crash or power cycle of
+the chip occurs we have to re-enable bootloader access." => option bytes are
+re-loaded only on POR (OBL), not NRST. So: ONE successful stage-1 per power
+cycle, then free soft resets. Our glitch-1 chains should exploit this (less
+re-glitching; test on chip-c: downgrade once, NRST loop, check state holds).
+
+CORRECTION 2: "genuine RDP1 required" hypothesis is WRONG as stated - JG's
+flow NEVER writes option bytes; behavioral-L1 (glitched check) IS sufficient
+for: JTAG/SWD open, SRAM read/write, CPU flash/OTP reads. What stays blocked
+at behavioral-L1: debug-side flash/OTP reads (SWD), and bootloader ReadMemory
+without a per-command glitch (that's 3a's per-256B-glitch farm method).
+
+JG VFI PARAMETERS (Husky, clkgen 200MHz, SAD-trigger on power-up trace):
+  BOOT0=1 boot, glitch_lp (low-power MOSFET), ext_offset 1000-2000, repeat
+  60-100 (random sweep), success = JTAG IDCODE != 0xffffffff/0. SAD pattern =
+  last 200 samples of a 50k-sample power-up trace. Units are Husky-relative -
+  re-derive on our rig (we have VCAP-rise anchor + por frame + known ~189us
+  RDP-check window; our own re-anchored band stands).
+PORTING NOTES (CW-Lite + ST-Link rig):
+- No SAD trigger on Lite: keep our VCAP-rise/por anchor. lp crowbar = his
+  glitch_lp. Convert width/offset to our units.
+- ST-Link instead of J-Link raw JTAG: IDCODE detection via ST-Link works;
+  SRAM payload write via SWD fine; FPB regs (0xE0002000) SWD-writable.
+- Dead-BOOT1-bond chips: stage1's SRAM-boot entry needs BOOT1 HIGH at the
+  glitched boot. Workaround if the bond is dead: arm FPB DIRECTLY via SWD
+  after downgrade (write FP_CTRL=3/FP_REMAP=0x20/FP_COMP0=0x05 ourselves),
+  then NRST -> flash boot -> remap -> _stage2. ONE glitch, no BOOT1, no SRAM
+  boot. (fpb_jg_dump.py's SYSRESETREQ route needs the bond; prefer SWD-FPB.)
+- Socketed JG rig + in-situ both proven; trezor-one-in-situ adapter board is
+  orderable (OSH Park link in hardware/trezor-one-in-situ/).
+STRATEGIC: this replaces the per-shot readmem farm as primary (66-chunk
+glitch2_chain stays as fallback/for non-glitchable boots). 3a's per-command
+glitch method (what our glitch2 farm implements) is his SAME method - so our
+farm parameters/flow are validated by a 3-year-refined public process.
