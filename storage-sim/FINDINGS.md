@@ -5176,3 +5176,93 @@ session: BOOT0=1 + BOOT1=0 (defined bootloader request, no SRAM coin-flip),
 stage-1 at the RDP check, stage-2 in-session. For flash-boot glitch-1
 (BOOT0=0): floating BOOT1 falls back to flash either way at L2 (bootloader
 request refused), but tie it low once the wire is redone for determinism.
+
+## 2026-11-15  *** FPB FLASH-READ BLOCKED ON GLITCHED-RDP1 (genuine RDP1 required) ***
+Built + validated the full real-chip FPB chain end to end: RDP2->RDP1 glitch (lands
+~193us, rep11), warm-reset hold of RDP1 (SYSRESETREQ/NRST preserve the latch), SWD
+staging, stage1 arms FPB (verified FP_CTRL=0x261 C0=1 C1=5, survives warm resets),
+flash-boot via BOOT0=0 + TIO4 NRST with the DP dropped. Instrumented stage2 with
+entry + first-read markers. Results (fpb_glitch_dump.py, DIAG mode):
+  - SRAM  0x20000000: MARK1 set, MARK2=0x20020000 (correct), S2_DONE=0xd09ed09e, no
+    lockup -> stage2 MECHANICS ARE SOUND; FPB redirect + flash-boot + copy all work.
+  - UID   0x1FFF7A10: MARK1 set, MARK2=0, DHCSR S_LOCKUP -> HARDFAULT on first read.
+  - FLASH 0x08000000: MARK1 set, MARK2=0, S_LOCKUP -> HARDFAULT on first read.
+So stage2 RUNS in flash-boot context but the chip HARDFAULTS on ANY flash-space read
+(user flash AND info/UID block); SRAM reads fine. FP_CTRL stays armed across it all,
+so FIRMWARE NEVER RUNS (no storage_init, seed safe) - the fault is the flash access,
+not a redirect miss.
+ROOT CAUSE: fpb_fulldump was proven on GENUINE-RDP1 test chips (option bytes=RDP1),
+where flash-boot flash access is permitted. Our chip's option bytes are RDP2; the
+glitch flips the RDP *latch* enough to open SWD/debug, but flash-ACCESS protection
+still enforces RDP2 and blocks flash reads from SRAM-executed (FPB-redirected) code.
+=> The FPB direct-flash-read technique CANNOT read flash on the transiently-glitched
+   chip. It needs genuine RDP1 (which we can't get - RDP2->RDP0/1 regression mass-
+   erases the seed).
+RECONCILES WITH mkesenheimer: their stage-2 is a GLITCH on the bootloader ReadMemory
+*refusal* precisely because flash stays protected at glitched-RDP1 - you don't read
+flash, you glitch the protection check per read. That path needs the system
+bootloader (BOOT0=1,BOOT1=0) - but on THIS locked chip the BOOT1/PB2 bond is DEAD
+(floats high -> SRAM-boot), so the UART bootloader is unreachable too.
+STATUS: both proven flash-extraction methods are blocked by this chip's specifics
+(glitched-not-genuine RDP1 for FPB; dead BOOT1 bond for UART ReadMemory). SWD at
+glitched-RDP1 gives SRAM only. Open question / next ideas: (a) second glitch on the
+flash-read protection during a SWD/stub flash access (per-access, hard to time);
+(b) any way to reach a genuine persistent RDP1; (c) alternate boot/trigger to reach
+the UART bootloader despite the dead BOOT1 pin.
+
+## 2026-11-15  CONFIRMED: flash block is RDP2 hardware access, NOT debugger-attached
+Ran the FPB flash-boot with HARD_DETACH (full ST-Link USB reset before the NRST =
+provably no debug connection during stage2). Result UNCHANGED: SRAM read completes,
+FLASH + UID reads HARDFAULT (S_LOCKUP). So the debugger-connected rule is NOT the
+cause - the chip blocks flash reads from SRAM-executed code purely on the RDP2
+flash-access protection. BOOT1 dead-bond also CONFIRMED by user (tested on an open
+chip; it's a known trait of the Trezor RDP2 units). 
+Net: at glitched-RDP1 (debug open, option bytes still RDP2), the ONLY code that can
+read flash is code executing from a hardware-permitted region (flash=firmware, or
+system-memory=ST bootloader). SRAM-executed reads are hardware-blocked. mkesenheimer
+works because his stage-2 glitches the BOOTLOADER's *software* RDP check and then the
+bootloader (system-memory execution) does a hardware-permitted flash read - a path we
+can't take (BOOT1 dead => no bootloader). FPB needs genuine-RDP1 (flash-boot SRAM
+read permitted there) which we can't reach without a mass-erase.
+OPEN: the realistic remaining path is a SECOND glitch on the flash-controller RDP
+evaluation during the flash-boot read, OR a technique specific to RDP2 Trezor units.
+
+## 2026-11-15  *** RESEARCH: Joe Grand's stm32-fault-injection is THE Trezor-One F2 method ***
+Cloned github.com/joegrand/stm32-fault-injection (Grand + Lennert Wouters, REcon 2026).
+It has hardware/trezor-one-in-situ (OUR exact adapter) and notebooks/3b_stm32_f2_attack_vfi
++ source/stm32-payload (payload_f2.bin). This is the definitive Trezor One STM32F205 flash
+dump. KEY CORRECTIONS to our prior conclusions:
+
+1) DEAD BOOT1 IS A NON-ISSUE. The dump does NOT use the ST serial bootloader's Read Memory.
+   It loads a CUSTOM FPB PAYLOAD into SRAM (via JTAG/SWD) that runs via an FPB reset-vector
+   remap and dumps flash over its OWN USART1 (PA9=TX/PA10=RX, 115200 8E1 - exactly our wiring).
+   So the whole BOOT1/bootloader-entry problem is irrelevant - skip the ST bootloader entirely.
+
+2) FPB FLASH-READ WORKS AT *GLITCHED* RDP1. Our earlier "FPB needs genuine RDP1, flash reads
+   fault" conclusion was WRONG - it was a flow bug in our fpb_fulldump, not a silicon wall.
+   Grand's payload reads flash with plain CPU loads (p[i]) after the FPB remaps the reset
+   vector into the SRAM payload, running in FLASH-BOOT context, DEBUGGER CLOSED.
+
+3) FLOW (two glitches):
+   a. Downgrade glitch during power-up: BOOT0 HIGH (pdic), lp-only, SAD-trigger on nRST,
+      ext_offset ~1000-2000, repeat(width) ~60-100. Detect success via JTAG IDCODE (!=0/!=FFFFFFFF).
+   b. Load payload_f2.bin to SRAM 0x20000000 via J-Link; close debugger.
+   c. 2nd downgrade glitch (same params, power-cycle): SRAM payload survives the brief power-off
+      (caps), stage1 runs and ARMS THE FPB (FP_CTRL=3, FP_REMAP=0x20, FP_COMP0=0x05 on rst vector).
+      Detect via UART: send 0x55, get a response.
+   d. BOOT0 LOW + NRST pulse -> FPB-remapped reset vector -> stage2 runs in flash-boot ->
+      command loop over UART (CMD_READCRC=0x04: addr+len -> data+CRC32).
+   NOTE: they RE-GLITCH the downgrade each power cycle (POR reverts RDP2); SRAM payload persists.
+
+4) OUR TARGETS confirmed by their notebook (feed full_recover.py):
+   - storage: 0x08008000 (sector2) or 0x0800C000 (sector3), 16KB each; key material entry
+     marker 0x02 0x00 0x3C 0x00 (60 bytes: Salt,EDEK,ESAK,PVC); mnemonic entry 0x02 0x01.
+   - OTP entropy "Block 3": 0x1FFF7860, 32 bytes.
+   - UID: 0x1FFF7A10, 12 bytes, then reverse in 4-byte blocks for Trezor One.
+
+5) WHY OURS HARDFAULTED (to fix): use THEIR payload_f2.bin + 2-stage FPB (stage1 does force_hsi
+   clock setup, VTOR set, BSS clear, FPB arm; stage2 = UART dump), ensure the debugger is CLOSED
+   during the flash read, and run stage2 from a BOOT0-LOW NRST (flash-boot) - not SYSRESETREQ
+   with the DP still powered. Our stage2 was too minimal and likely still had the DP engaged.
+ACTION: port their notebook flow to our CW-Lite (VCAP-rise anchor instead of Husky SAD) + ST-Link,
+using their payload_f2.bin. This is the real, proven path; dead BOOT1 no longer blocks us.
