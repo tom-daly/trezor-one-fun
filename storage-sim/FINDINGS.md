@@ -4762,3 +4762,417 @@ calibrated gentle depths (rep 2-3) apply unchanged - just at the right offset.
 NEXT: sweep the EARLY window. Proposal: ext ~1000-4000 (10-40us) step 1, rep2
 (calibrated gentle), 1 samp/pt ~3000 shots ~50min, centered on Replicant's 24us
 (ext 2400). If clean miss, widen to 0-80us and/or interleave rep 1/2/3.
+
+## 2026-11-12 — RESEARCH: BOOT0-high / stock-bootloader RDP2->RDP1 glitch
+Mechanics (RM0033 via ST community): at RDP2 "booting from RAM or system
+memory bootloader is no more allowed" - the BOOT ROM refuses bootloader ENTRY.
+RDP1: bootloader runs, ACKs autobaud, NACKs readmem. So BOOT0=1 glitch target
+= the boot-path RDP gate; success detect = UART autobaud ACK (no ST-Link).
+Kesenheimer exact recipe (trezor-one-glitching/stm32f2-bootloader-memread-mux.py):
+  stage 1: t0=VCAP rise (EXT1 Schmitt); per-shot power-cycle; delay 188.9-189.5us
+  + length 110-130ns RANDOMIZED (2D search); mux output FLOATING in stage 1
+  (sense only) -> STAGE 1 RUNS ON THE BARE INTERNAL LDO, no external feed.
+  stage 2 (same power session, reset-per-shot, uart_trigger 0x11): feed switches
+  to VI1 = EXTERNAL 1.2V (weak feed enters HERE); delay2 104.9-106us after
+  0x11, length2 10-100ns (10-30 optimal); automated dump; 1000 shots/20 errors
+  -> back to stage 1.
+Cross-source F205 table: K old-fw (BOOT0=0, SWD, 175.6-176.7us/100-500ns),
+K new-fw (BOOT0=1, UART, 188.9-189.5us/110-130ns), chip.fail (~170us, SWD),
+VoidStar (BOOT0=0, SWD, 194-197us incl 24us NRST-rise gap). Same neighborhood.
+FOR US: glitch1_bootloader.py implements this but only ever ran on the RDP1
+clone (its 2.6-4.6us "window" is VOID - bootloader entry is not RDP2-gated on
+an RDP1 chip). Genuine part has only seen BOOT0=0+SWD runs. Frame translation:
+K's 188.9-189.5us (VCAP-rise) ~= our poweron/NRST frame +179us (user scope:
+VCAP ~80us, NRST ~90us). UART detect = no ST-Link churn, faster, chains
+directly to glitch-2 with power held. Stage 1 needs NO external feed.
+PREREQUISITE UNCHANGED: crowbar path still dead (no pulse at VCAP, Nov 2) -
+fix SMA/lead first.
+
+## 2026-11-12 — mkesenheimer band 180-200us, 3-pass loop, ST-Link powered: clean miss
+
+First FAIR test of the published RDP2->RDP1 stage-1 band with detection confirmed
+working (ST-Link LED lit + enumerated). Bounded loop mode (new G1_LOOP/
+G1_MAX_PASSES): 3 passes over ext 18000-20000 (180.00-200.00us) at step 1
+(0.01us = 10ns), one depth per pass (rep2, rep3, rep4). 6003 shots, every shot
+fired (0 NO-FIRE), 0 SUCCESS. CSV campaigns/glitch1_20261112_020016.csv.
+Graceful auto-shutdown after pass 3 (target powered off, crowbar disarmed).
+
+Band covers mkesenheimer's found stage-1 successes (189-197us) with margin, at
+the 0.01us resolution his ~160ns windows require. Depths 2-4 span our calibrated
+gentle dip (rep2 ~0.68V) up toward his regime. So within THIS frame, the
+published band+depth misses even with working detection.
+
+What this now points to (the remaining untested variable): the TIMING FRAME.
+Our t=0 = DRIVEN NRST release with VCAP pre-settled (flat, already regulated).
+mkesenheimer's t=0 = the V_CAP line RISING during a cold power-on (EXT1 Schmitt),
+and his ~190us is measured from that rise. These are not the same zero. If his
+Schmitt fires partway up the VCAP ramp, his 190us includes ramp time our frame
+has already spent (50ms before our t=0), so the true BootROM-relative offset in
+our frame differs from 190us by the ramp-to-threshold interval.
+
+Also still unaddressed: his PROVEN stage-1 success signal is the UART ROM
+bootloader responding (STM32Bootloader.init_bootloader, AN3155) - NOT SWD/IDCODE.
+At RDP2, BOOT0=high is overridden (chip forced to boot main flash = Trezor fw),
+so our BOOT0-high+SWD detector tests a different RDP1 behaviour than his UART path.
+
+NEXT CANDIDATES (await operator steer):
+1. Rebuild the trigger to fire on the V_CAP RISE (cold power-on, no pre-settle)
+   and sweep ~180-200us from THAT edge = faithful mkesenheimer frame.
+2. Add UART-bootloader detection (FTDI already on the UART lines) as the proven
+   stage-1 success signal, in parallel with / instead of SWD.
+3. Pull the SECOND VCAP cap (pad 47) if still populated - flagged 2026-10-24 as a
+   likely handicap; mkesenheimer removed BOTH (pads 31 and 47).
+
+## 2026-11-12 — COLD-BOOT scope measure: VCAP sharp but sub-CW-threshold, NRST creeps
+
+Measuring the TRUE cold power-on (power-cycle, NRST high_z = POR owns it, scope
+trig on VCAP(C1) rising 0.6V) to design the mkesenheimer VCAP-rise frame.
+chips/chip-t3/cold_boot_wide.png (TDIV 100us, 500MSa/s).
+
+- VCAP(C1): snaps up FAST + clean at power-on, holds ~1.30V (peak ~1.44V). A
+  sharp VCAP-rise edge EXISTS. BUT peaks BELOW ~1.6V = the CW TIO digital trigger
+  threshold -> the CW can NOT trigger on VCAP directly.
+- NRST(C2): natural POR release is a SLOW RC RAMP (~500us to full 3.3V), crossing
+  1.6V only at ~237us after VCAP-rise. This IS the "creep" from 2026-11-11: it
+  does cross threshold eventually, but a slow ramp = large trigger-time jitter,
+  unusable for 10ns glitch placement. (Confirms why the driven release was needed
+  for a sharp edge - and why that put us in the wrong, non-VCAP frame.)
+- Our rig ramp is FAST (VCAP up in ~1us) unlike mkesenheimer's 150ms slow Trezor
+  supply, so VDD-rise ~= VCAP-rise here.
+
+CONCLUSION: the VCAP-rise frame needs an EXTERNAL sharp trigger at VCAP/VDD rise,
+because (a) CW can't see VCAP (sub-threshold) and (b) natural NRST is a slow creep.
+Options:
+  1. VDD -> spare CW TIO (tio3 is free): VDD rises to 3.3V, crosses CW thresh with
+     a sharp edge ~= VCAP-rise. One wire. No scope dependency during the campaign.
+  2. Scope Trig-Out -> CW ext trigger: scope triggers on VCAP(or VDD) rising with
+     its adjustable threshold (= mkesenheimer's EXT1 Schmitt), Trig-Out drives CW.
+     Most faithful, but ties the scope into every shot (and on VCAP it damps).
+  3. Strong NRST pull-up (~1k to VDD) to sharpen the release ramp - uncertain it
+     sharpens enough; also fights the POR low-drive.
+
+RECO: option 1 (VDD->tio3), set G1_TRIGGER trigger line to tio3 in glitch1_vcap_
+frame.py, cold 'por' power sequence, sweep ext 180-200us from the VDD/VCAP-rise
+edge = faithful mkesenheimer frame. Need to verify VDD's edge is sharp (move scope
+C2 to VDD and recheck) before committing.
+
+## 2026-11-12 — ROOT CAUSE candidate: reset-line cap -> NRST ~30x too slow
+
+Replicant-style power traces (VCAP zoomed 50mV/div, chips/chip-t3/
+power_trace_*.png). Driven frame = continuous activity (immediate boot, no quiet
+period). HIGH-Z frame (Replicant's actual frame, power_trace_hiz_100us.png) shows
+the real structure:
+- VCAP QUIET 12-142us (chip in reset), two small humps ~152/192us, then SUSTAINED
+  activity bursting at ~272us.
+- NRST (slow RC ramp) crosses 1.0V@134us, 1.5V@271us, 2.0V@447us, NEVER 3.0V in
+  700us. The ~272us VCAP burst == NRST crossing 1.5V == chip exits reset = BootROM
+  START. So in our rig BootROM starts ~270us, NOT 170us.
+
+=> Our NRST ramp is ~500us (vs Replicant's fast snap, flash at 170us) - ~30x too
+slow. A 500us ramp with only the STM32 internal ~40k pull-up => ~12nF on NRST =
+a RESET CAPACITOR still populated. Replicant REMOVED the caps on BOTH VCAP and
+the RESET line; we pulled VCAP (pads 31/47) but apparently left the reset cap.
+
+THIS likely explains every miss this session: every ext sweep targeted 170-200us
+(driven frame forced immediate boot) OR the band was referenced to a jittery slow
+NRST - but the real BootROM/flash-read region, with our slow reset, sits ~100us
+later and the trigger timing is smeared by the slow ramp.
+
+FIX (await bench): remove the NRST/reset-line capacitor (Replicant did), OR add a
+strong external pull-up (~1-2k from NRST to 3V3) to overwhelm it and sharpen the
+release toward Replicant speed. Then re-capture the hi-z power trace: expect the
+quiet period to shrink and the flash burst to move toward ~170us. Sweep there.
+
+## 2026-11-12  FINE 0.01us COMB 168-290us @ rep 10/12/15 = EXHAUSTIVE MISS + DEPTH-MISMATCH ROOT CAUSE
+Ran the driven-frame fine comb the user called for: ext 16800-29000 (168-290us),
+STEP=1 (0.01us / 10ns), looped depth set rep=12,10,15. Self-test 4/4 fired, ZERO
+NO-FIRE/trig? the entire run (firing clean throughout).
+RESULT: 43,336 shots, EVERY ONE nolink.
+  - pass1 rep=12 (120ns): full 168-290 comb COMPLETE -> all nolink
+  - pass2 rep=10 (100ns): full 168-290 comb COMPLETE -> all nolink
+  - pass3 rep=15 (150ns): full 168-290 comb COMPLETE -> all nolink
+  - pass4 rep=12: re-tread (loop wrapped) -> stopped by user at 233.67us
+=> The entire 168-290us band is exhaustively negative at 0.01us resolution for
+   pulse depths 100/120/150 ns in the driven frame.
+
+ROOT-CAUSE FOUND (depth mismatch vs this rig's own proven glitch):
+The SWD-PROVEN backup-flash dumper on THIS rig (rdp1_glitch_campaign_full_mem_dump.py,
+header l.34/48) ran enable_only **repeat 5/10** (~30-60ns), default G_REPEATS=5
+("5 cycles = 30.0 ns"), with an explicit HW caution: **keep repeat <=10 - rep>10 @
+100MHz static-latched gates KILLED A CHIP 2026-10-26.**
+This comb used rep 10/12/15 - DEEPER than proven, and 12&15 EXCEED the <=10 kill
+ceiling. Depths were taken from Replicant's blog (100-150ns "length") = a different
+rig/probe, NOT this bench's proven bite. => We never combed 168-290us at the depth
+this rig actually works at (rep 5). The comb was systematically too deep.
+
+DETECTION AUDIT (ok): swd_check() reads IDCODE 0xE0042000, OPTCR 0x40023C14, SRAM
+0x20000000 - all readable under RDP1 (not flash). A real RDP2->RDP1 SWD win WOULD
+register; we are not discarding wins. BLIND SPOT (secondary): if a stage-1 glitch
+re-opens only the UART/USB ROM bootloader and leaves SWD fused (mkesenheimer detects
+stage-1 via UART for exactly this reason), swd_check sees nolink on a real hit.
+TODO: add a UART-bootloader probe as a parallel success signal.
+
+NEXT: re-comb 168-290us at the PROVEN/safe depths rep=5 (and 8) - at/below the <=10
+ceiling. This is the cheapest high-value change and corrects the depth error the
+whole 43k-shot comb was built on. Timing-anchor/reset-cap (prior entry) remains a
+live secondary suspect if rep 5/8 also comes up empty.
+
+## 2026-11-13  PROVEN-DEPTH COMB rep 5/8 @ 168-290us = ALSO EXHAUSTIVE MISS
+Re-combed the band at this rig's proven/safe depths. ext 16800-29000 (168-290us),
+STEP=1 (0.01us), loop rep=5,8. Self-test 4/4, zero NO-FIRE.
+RESULT: 29,298 shots, ALL nolink.
+  - pass1 rep=5 (~30ns): full 168-290 comb COMPLETE -> all nolink
+  - pass2 rep=8 (~50ns): full 168-290 comb COMPLETE -> all nolink
+  - pass3 rep=5: re-tread (loop wrapped) -> stopped by user
+=> Depths 5 & 8 now exhaustively negative across the whole band. Combined with the
+   prior rep 10/12/15 comb, depths 5,8,10,12,15 are ALL ruled out across 168-290us
+   at 0.01us. DEPTH HYPOTHESIS RETIRED.
+Remaining suspects (not about how we fire):
+  (1) TIMING ANCHOR - driven ext t=0 assumed = our gpio_high cmd, but reset cap may
+      slow the real NRST node so chip-start is an unknown/variable delay later =>
+      168-290us may not overlap the real RDP read. DECISIVE TEST: scope the driven
+      NRST rise, measure cmd->threshold delay. (cheap, next)
+  (2) UART detection blind spot - hit may open only UART ROM bootloader (SWD fused);
+      swd_check would read nolink on a real success. Add UART probe.
+
+## 2026-11-13  *** ROOT CAUSE FOUND: campaign depths were in the BROWNOUT/RESET regime ***
+Scoped the ACTUAL VCAP node (Ch1 SMA-T) during live driven-frame crowbars (ext=3000
+/30us, BOOT0 high). First direct measurement of the real injection (we'd only ever
+confirmed "fired" from the CW side). Scope: C1 500mV/div ctr 0.75V, trig NEG 0.80V,
+TDIV 5us, TRDL 0. Idle VCAP ~1.17V. DIP DEPTH vs REPEAT:
+  rep1 (10ns): min 0.81V  depth 0.36V   recover <10ns   NOTCH (shallow)
+  rep2 (20ns): min 0.39V  depth 0.78V   recover <10ns   NOTCH  <-- sweet spot
+  rep3 (30ns): min 0.11V  depth 1.06V   recover ~20ns   NOTCH  <-- sweet spot
+  rep4 (40ns): min -0.07V depth 1.24V   recover ~30ns   notch (edge)
+  rep5 (50ns): min -0.25V depth 1.42V   NEVER recovers (off-screen)  COLLAPSE/BROWNOUT
+  rep6 (60ns): min -0.21V depth 1.38V   recover 110ns   edge (STOCHASTIC at boundary)
+  rep8 (80ns): min -0.25V depth 1.42V   >7us flat at 0V  COLLAPSE/BROWNOUT
+INTERPRETATION: short pulses (rep1-3) = brief RECOVERABLE notch: VCAP dips to 0.1-0.4V
+(deep enough to corrupt the option-byte/flash read) then springs back in <20ns, core
+keeps running -> a glitch CAN latch. rep5+ = the crowbar fully shorts VCAP to ~0/neg
+and it stays collapsed for us (slow LDO recharge) -> core BROWNS OUT, chip RESETS,
+re-reads option bytes CLEANLY as RDP2. Nothing latches. Boundary ~rep4-5, stochastic.
+=> THE ENTIRE CAMPAIGN ran rep 5/8/10/12/15 = ALL in the brownout/reset regime. Every
+   one of the ~70,000 shots collapsed the rail and rebooted the chip; NONE could ever
+   latch a glitch. This explains the uniform nolink AND why depth never mattered (they
+   all fully collapse). The one time we used rep2/3 (wide recon) it was coarse 1us step
+   in a wide window - never a fine comb in the notch regime.
+Note: offset=-45 is INERT in enable_only mode (not a variable). Images saved
+chips/chip-t3/vcap_dip_ext3000_rep{1,2,3,4,5,6,8}.png.
+
+NEW PLAN: fine 0.01us comb at the SURGICAL-NOTCH depths rep=2,3 across 168-290us
+(driven power frame; window already validated - BootROM reset-release->RDP-read timing
+is silicon/clock-fixed, matches mkesenheimer's ~180-197us). ~24k shots/full pass ~8h.
+If rep2/3 miss, widen depth to rep1 & rep4 and/or window. This is the first-ever fine
+comb in the only depth regime that can physically work.
+
+## 2026-11-13  NOTCH-REGIME COMB rep2/3 @ 168-290us = CLEAN MISS (both notch depths)
+First fine comb in the recoverable-notch regime. ext 16800-29000 (168-290us), STEP=1
+(0.01us), loop rep=2,3. Self-test 4/4, zero NO-FIRE.
+RESULT: 25,949 shots, ALL nolink, ZERO anomalies.
+  - pass1 rep=2 (notch to 0.39V): full 168-290 comb COMPLETE -> all nolink
+  - pass2 rep=3 (notch to 0.11V): full 168-290 comb COMPLETE -> all nolink
+  - pass3 rep=2: re-tread (loop wrapped) -> stopped by user
+USER CONFIRMED FACT: on this in-situ chip, RDP2->RDP1 DOES open SWD. => SWD is the
+correct success detector; swd_check WOULD catch a real hit. UART-detection idea DROPPED
+as unnecessary. => zero anomalies across 26k notch-regime shots with a known-good
+detector means wrong DEPTH or wrong WINDOW, not detector blindness.
+Remaining levers: (1) FINER DEPTH - only 2 points sampled (0.39V, 0.11V), 0.28V gap
+untested + shallower(rep1 0.81V)/edge(rep4) untried; map glitch_lp-only gentler curve
+for ~5-6 points across 0.1-0.8V. (2) WINDOW/anchor - 168-290us assumed from silicon-
+fixed BootROM timing; re-examine if finer depth also misses.
+
+## 2026-11-13  LP-ONLY unlocks deep RECOVERABLE notches (no brownout cliff) + new campaign
+User asked how to get finer VCAP control. Scope characterization of the crowbar FETs
+(ext=3000, scope on VCAP, C1 500mV/div trig NEG 0.80V TDIV 5us):
+  BOTH FETs: rep5+ collapse rail to ~0/neg and HOLD for us = brownout/reset cliff.
+  LP-ONLY (glitch_hp=False): NO cliff - smooth monotonic curve, ALL recover:
+    rep2 0.37V/10ns  rep3 0.07V/20ns  rep4 -0.03V/20ns  rep5 -0.15V/70ns
+    rep6 -0.23V/120ns  rep7 -0.25V/110ns  rep8 -0.25V(floor)/120ns
+Findings: (a) lp vs both barely changes DEPTH (lp FET does most of the pull) - MOSFET
+choice is NOT a fine-depth knob. (b) lp-only is a REGIME knob: it removes the hp FET
+that caused the us-long brownout, so deep (-0.25V) notches now RECOVER in ~120ns
+instead of resetting. (c) True depth-RESOLUTION knob = clkgen freq (depth quantum =
+1/clkgen; 200MHz -> 5ns steps, also finer timing since us=ext/clkgen). (d) depth floors
+at ~-0.25V (clamp), can't go deeper regardless.
+=> Added G1_GLITCH_LP/G1_GLITCH_HP env knobs; DEFAULT is now LP-ONLY (hp off).
+LAUNCHED (task bhua3o2m1): lp-only, rep set 4,5,6,7 (the deep recoverable notches both-
+FET couldn't reach), 168-290us @ 0.01us, looped one depth/pass. This is the FIRST fire
+of the deep-but-recoverable regime - 20ns both-FET notches may have been too brief to
+corrupt the flash read; these are deeper AND longer (50-120ns) yet still recover.
+If this misses: raise clkgen to 200MHz for finer depth/timing, and/or re-examine the
+168-290us window (zero anomalies in 150k+ shots hints the window may be off).
+
+## 2026-11-14  LP-ONLY deep-notch campaign rep4-7 @ 168-290us = CLEAN MISS -> WINDOW is the suspect
+lp-only (hp off), rep set 4,5,6,7 (deep recoverable notches -0.03..-0.25V, 20-120ns
+recovery - the regime both-FET couldn't reach without brownout), 168-290us @ 0.01us.
+RESULT: all 4 depths COMPLETE, 56,576 shots, ALL nolink, ZERO anomalies. (pass5 rep4
+re-tread stopped.)
+CUMULATIVE: ~210,000 shots this campaign across EVERY depth regime (both-FET rep2-15,
+lp-only rep4-7: shallow notch -> deep recoverable -> full brownout), all at 0.01us
+across 168-290us. NOT ONE anomaly ever (no crash/hang/partial - detector is effectively
+binary SWD-enumerates vs nolink, and we only ever see nolink). A campaign that actually
+reaches the vulnerable op usually shows SOME disruption near it. Total silence =>
+strongly implicates the WINDOW: the BootROM RDP read is NOT in 168-290us in OUR driven
+frame. Anchor note: references measure ~190us from VCAP-RISE (cold boot, VCAP ramping);
+our driven frame releases NRST with VCAP ALREADY settled, SKIPPING the power-ramp/POR
+delay -> our read (from NRST-release t=0) may be EARLIER than 190us, possibly <168us.
+NEXT: wide window search, lp-only rep5, ext 500-35000 (5-350us) @ 0.01us, looped. Brute-
+force locate the success by timing since detection is binary. If still empty, the frame/
+anchor itself is wrong (driven vs VCAP-rise) - reconsider 'por'/VCAP-rise trigger.
+
+## 2026-11-14  *** RESEARCH RECONCILIATION: wrong ANCHOR + wrong LENGTH (both found) ***
+User pushed to USE the research instead of brute-forcing. Re-read kesenheimer-README_
+FLASH_DUMP.md. Two concrete corrections:
+(1) ANCHOR = V_CAP RISE on a NATURAL COLD BOOT. Their stage-1 trigger (README l.73-87)
+    is a Schmitt trigger (EXT1) on the V_CAP line crossing a threshold DURING ITS RISE;
+    delay 188,900-189,500 ns measured FROM that. "~180us after the V_CAP line rises."
+    Our driven 'power' frame holds the chip in reset with V_CAP ALREADY SETTLED then
+    releases NRST = a DIFFERENT t=0 AND a different boot dynamic (held-in-reset vs
+    booting naturally as V_CAP ramps). This is why a full 5-350us driven sweep still
+    missed - not just an offset, the wrong frame. FIX: trigger on V_CAP-rise. The scope
+    is ALREADY on V_CAP; its Trig-Out BNC = the EXT1 Schmitt equivalent -> wire scope
+    Trig-Out -> a CW TIO, run the 'por'/natural-cold-boot frame, delay ~189us. (=> KEEP
+    the scope connected; we now NEED it as the trigger source. Answers 'take scope off?')
+(2) LENGTH = 100-150 ns (README found-params l.167-170), i.e. rep 10-15 @100MHz. I had
+    been running rep 2-7 (derived 'notch=rep2-3' from the BOTH-FET brownout analysis).
+    With lp-only there is NO brownout cliff: VERIFIED lp-only rep11/12/13/15 (110-150ns)
+    all dip to -0.25V floor and RECOVER in 80-130ns. The research's actual winning length
+    is a clean recoverable notch on our rig - and we had NEVER fired it (my rep<=10 guard
+    even blocked it; raised to <=16 for lp-only only, hard <=10 kept for any hp).
+Per-target stage-1 hits (README): 191.75-197.16us / length 100-150ns. Scout 188.9-189.5.
+PLAN: (a) QUICK free test in the existing driven frame - lp-only rep 11,12,13 tight on
+the recipe delay (180-205us @0.01us) in case driven T_boot~=189us. (b) REAL fix: re-
+anchor to V_CAP-rise via scope Trig-Out->CW TIO + por frame (needs one jumper, user).
+
+## 2026-11-15  VCAP-RISE ANCHOR PLUMBED + CAMPAIGN IN THE CORRECT FRAME (mkesenheimer recipe)
+THE re-anchor is live. Root problem (see 2026-11-14 RESEARCH RECONCILIATION): every
+prior campaign triggered the CW off the NRST/rail edge, NOT the VCAP rise that
+mkesenheimer's proven stage-1 uses. Today we routed the real anchor into the CW:
+
+HARDWARE (user wiring, verified):
+  - Ch1 scope probe -> VCAP (via the existing BNC->SMA T at the crowbar node). The
+    scope now does DOUBLE duty: it both watches VCAP and is the crowbar injection T.
+  - Scope rear Trig-Out BNC -> yellow probe set to 1x -> CW TIO3 (tip), GND (clip).
+  - SDS1202X-E Aux/Trig-Out emits a pulse per trigger by default (Pass/Fail off).
+  - Siglent Trig-Out is 3.3V/50ohm CMOS = safe for the 3.3V CW TIO input.
+
+SCOPE CONFIG (VXI-11): C1 500mV/div OFST -0.75V DC1M; trigger EDGE,C1,RISING,0.6V;
+  TRMD NORM so it free-runs and re-arms, firing Trig-Out on every cold-boot VCAP rise.
+  (Exactly one rising 0.6V crossing per boot; falls through on power-off = POS slope
+  ignores it, so one clean pulse/boot.)
+
+SOFTWARE: new knob G1_EXT_TRIG=<tioN> in glitch1_rdp2_to_rdp1.py. When set, the CW
+  glitch trigger source becomes that external pin (s.trigger.triggers=EXT_TRIG, pin
+  set high_z as an input) instead of the NRST edge. Use with G1_TRIGGER=por (natural
+  cold boot, NRST floats). t=0 is now the TRUE VCAP-0.6V-rise instant.
+
+PLUMBING TEST (ext_trig_plumbing.py, crowbar OFF): 8/8 natural cold boots triggered
+  the CW via the scope pulse. Trigger path proven end to end.
+
+CAMPAIGN LAUNCHED (task budxmnv0f): G1_TRIGGER=por G1_EXT_TRIG=tio3, lp-only
+  rep set 11/12/13 (110-130ns = the research length), ext 18600-19900 (186-199us)
+  step 1 (0.01us), LOOP. Self-test 4/4 fired. Band centers on mkesenheimer's
+  per-target 191.75-197.16us plus margin for the fixed scope trigger->Trig-Out
+  latency (unknown but constant, folds into ext). First frame in the whole campaign
+  with BOTH the correct anchor (VCAP rise) AND the correct length (rep 11-13 lp-only).
+NOTE: an unknown fixed latency (scope trig->AuxOut, ~tens of ns + our 0.6V vs their
+  threshold point) offsets absolute ext by a small constant; if 186-199us comes up
+  clean after a few passes, widen the scout (e.g. 182-203us) rather than assume miss.
+
+## 2026-11-15  *** STAGE-1 SUCCESS *** RDP2->RDP1 glitch landed, reproducibly, first pass
+After re-anchoring to the VCAP rise (see entry above), the glitch HIT on pass 1,
+shot #718:  ext=19317 (193.17us)  rep=11  lp-only.
+  IDCODE=0x200F6411  RDP=0xFF (RDP1)  OPTCR=0x0FFFFFED  SRAM0=0xB696C9AA
+  SRAM 128KB dumped: storage-sim/dumps/glitch1_sram_20261115_174813.bin (130149 non-zero)
+193.17us sits squarely in mkesenheimer's per-target band (191.75-197.16us). The anchor
+WAS the missing piece - ~260k prior shots missed only because they triggered off the
+NRST/rail edge instead of the VCAP rise. Parameters now PROVEN:
+  frame=por (natural cold boot, NRST floats) | trigger=VCAP-rise via scope Trig-Out->TIO3
+  depth=lp-only rep 11 (110ns) | ext~19317 (193.17us) | clkgen 100MHz | enable_only
+
+## 2026-11-15  *** CRITICAL: FLASH IS BLOCKED AT RDP1 (silicon rule, not tunable) ***
+With SWD open and the window HELD (STOP_ON_SUCCESS keeps power up, no reset), probed
+memory via ST-Link:
+  - FLASH 0x08000000: st-flash read returns EMPTY; st-info/st-flash report "0 KiB flash".
+    -> flash main memory READ IS DENIED.
+  - SRAM 0x20000000:  reads perfectly (aac9 96b6.. = 0xB696C9AA, matches the glitch).
+  - openocd 0.12 HLA path segfaults during stm32f2x flash-bank probe at RDP1 (avoid;
+    use st-flash/st-info or a bare cortex_m target with NO flash driver).
+This is the documented STM32F2 RDP Level-1 behaviour: flash read/write/erase is
+forbidden WHILE the debugger is attached OR while booting from RAM/bootloader. SRAM is
+allowed. So RDP2->RDP1 + SWD gives us SRAM, NOT flash.
+IMPLICATION for the seed (which lives in FLASH):
+  - Stage-1 (this) alone does NOT yield flash.
+  - A SRAM stub won't help: executing from RAM is also a flash-blocked mode at RDP1.
+  - The proven route is mkesenheimer STAGE-2: drive the system bootloader's UART
+    ReadMemory (0x11) and glitch the RDP1 flash-protection check per read so each
+    chunk returns real flash. We now have the hard prerequisite - a proven glitch
+    anchor + reproducible rig. Stage-2 is a NEW, separate, per-read glitch campaign.
+  - Current SRAM dump: BOOT0-high means only the ST system bootloader ran (no Trezor
+    firmware, so no hardware_salt/.bss here) - not expected to contain the seed.
+WINDOW: left HELD (task budxmnv0f) pending the user's call on next move.
+
+## 2026-11-15  *** STAGE-2 BLOCKER DIAGNOSED: chip is SRAM-BOOTING (BOOT1 high), not bootloader ***
+After re-landing stage-1 (ext=19285, 192.85us, rep11, RDP=0xff, SWD open), tried to
+drive the system-bootloader UART for stage-2. UART returned NOTHING on a fresh window
+(not stale - confirmed). SWD core-state diagnosis (via memory-mapped debug regs):
+  DHCSR=0x..090000 S_LOCKUP=1  (core in unrecoverable fault lockup)
+  HFSR=0x40000000 FORCED hardfault ; CFSR=0x00021000 INVSTATE+busfault
+  VTOR=0x00000000 (bootloader never ran) ; ICSR VECTACTIVE=3 (HardFault)
+Root cause found via the BOOT ALIAS at 0x00000000:
+  alias@0x0 SP=0xB696D9AA  <- EXACTLY this glitch's SRAM0 value
+  => address 0 is mapped to SRAM => chip is doing EMBEDDED-SRAM BOOT (BOOT0=1,BOOT1=1)
+  => loads garbage SP/PC from uninitialised SRAM -> jumps to 0x631a2804 -> hardfault/lockup.
+So the core crash is NOT the glitch wrecking execution - it's booting the WRONG SOURCE.
+BOOT1/PB2 (pin 28) is reading HIGH. Likely cause: when TIO2 was moved off BOOT1 onto
+the FTDI-TX/chip-RX tee, BOOT1 lost its driver and now floats high (no solid GND tie).
+FIX: tie BOOT1/PB2 pin 28 SOLIDLY to GND. Required boot config for stage-2:
+  BOOT0 (pin60) = HIGH (3V3)   [ok]      BOOT1/PB2 (pin28) = LOW (GND)  [currently high]
+RECOVERY NOTE (useful): a software SYSRESETREQ (AIRCR=0x05FA0004) CLEARS lockup and
+  PRESERVES the glitched RDP1 latch (RDP stayed 0xff) - option bytes only reload on a
+  true POR. So once BOOT1 is low, we can even SWD-reset to restart the bootloader clean
+  at the retained RDP1 if a boot comes up faulted.
+IMPLICATION: stage-1 glitch is fine; with BOOT1 properly low the bootloader should run
+  and UART (0x7F->0x79) should answer, opening the proven stage-2 ReadMemory-glitch path.
+
+## 2026-11-15 — BOOT1/PB2 at RDP2 (source-verified) + all Trezor-One BOOT1 intel
+PM0059 (F205/215/207/217 flash programming manual, sec 2.6.1/2.6.3):
+- RDP byte semantics: 0xAA=L0, 0xCC=L2 = "chip protection (debug and boot from
+  RAM features disabled)", others=L1.
+- At L2: "Booting from system memory is not allowed anymore." + "The JTAG port
+  is permanently disabled when Level 2 is active (acting as a JTAG fuse)."
+- L2 table: boot-from-RAM/system-memory bootloader -> Read/Write/Erase = NO
+  (main flash AND OTP); boot-from-flash -> Read = YES (firmware reads own
+  flash; normal boot unaffected).
+=> AT RDP2, BOOT1/PB2 IS FUNCTIONALLY INERT: every boot mode collapses to
+   flash boot. No system bootloader, no SRAM boot, no debug - regardless of
+   BOOT0/BOOT1 levels. The h3 SRAM-boot trick (BOOT0=1+BOOT1=1) is DEAD at
+   L2; it only becomes available after stage-1 lands (behavioral RDP1 state,
+   same power session). Rebooting re-reads 0xCC and re-locks.
+- Ordering note: the boot ROM samples boot pins, then ITS OWN RDP check
+  (option-byte read ~189us after VCAP rise) gates the bootloader protocol.
+  That is why mkesenheimer's COMBINED attack works at RDP2 with BOOT0=1:
+  stage-1 glitches the in-ROM check -> bootloader proceeds at "L1" -> stage-2
+  UART readmem same session (his README: stage-1 then "--delay2" stage-2).
+  AN2606 L2 behavior = ROM jumps to flash when check reads L2.
+TREZOR ONE + BOOT1 (all mentions, collected):
+- Real device (own schematic decode, 2026-10-11): BOOT0 pin60 hardwired GND
+  (no resistor); BOOT1=PB2 pin28 has NO NET - it FLOATS. BOOT0-high ->
+  coin flip bootloader vs SRAM boot (dead GPIOA/garbage-SRAM hang signature);
+  tie BOOT1 LOW for defined bootloader entry.
+- WIRING_SETUP 2026-10-22 CONFIRMED: BOOT0 lift + TIO1 works (firmware boots
+  with TIO1 low); outstanding: pin-28 BOOT1 tie not conducting -> redo wire.
+- Rig: TIO2 = BOOT1; glitch2_chain sets tio2 low per shot; investigate_chip
+  boots device firmware with BOOT0=0+BOOT1=0.
+- mcudev "Trezor One Low Cost Dev Kit" (F407 clone kit, NOT real PCB): jumpers
+  tie BOOT0/BOOT1 to GND; on that board floating pins are PULLED HIGH =
+  "accessing the DFU bootloader, or boot from SRAM". Dev-board behavior only.
+- Kesenheimer archives: ZERO BOOT1 mentions - flash-dump drives only BOOT0
+  (Waveshare adapter); real-T1 old-fw attack uses Trezor's own bootloader
+  (buttons), never system bootloader.
+PRACTICAL: at RDP2 spend nothing on BOOT1. For the combined stage-1+stage-2
+session: BOOT0=1 + BOOT1=0 (defined bootloader request, no SRAM coin-flip),
+stage-1 at the RDP check, stage-2 in-session. For flash-boot glitch-1
+(BOOT0=0): floating BOOT1 falls back to flash either way at L2 (bootloader
+request refused), but tie it low once the wire is redone for determinism.
