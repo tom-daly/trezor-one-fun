@@ -78,6 +78,12 @@ SAMPLES  = int(os.environ.get('G1_SAMPLES', 3))   # 3/pt while range-finding; ra
 REPEAT   = int(os.environ.get('G1_REPEAT', 20))
 WIDTH    = int(os.environ.get('G1_WIDTH', 40))           # inert in enable_only
 OFFSET   = int(os.environ.get('G1_OFFSET', -45))
+# Crowbar FET selection. 2026-11-13 scope characterization: BOTH FETs collapse the
+# rail into a us-long BROWNOUT/RESET at rep>=5 (nothing can latch). LP-ONLY has NO
+# brownout cliff - rep2..10 all recover in <=120ns, unlocking deep (-0.25V) yet
+# RECOVERABLE notches. Default now LP-ONLY. G1_GLITCH_HP=1 to re-add the hp FET.
+GLITCH_LP = os.environ.get('G1_GLITCH_LP', '1') == '1'
+GLITCH_HP = os.environ.get('G1_GLITCH_HP', '0') == '1'
 # Pulse-depth set. In enable_only, REPEAT (clock cycles @ CLKGEN) is the real
 # pulse-length/depth knob (WIDTH is inert). On the caps-pulled rig the scope
 # calibration (FINDINGS 2026-11-11) showed REPEAT=20 craters VCAP to -1.76V
@@ -87,6 +93,13 @@ OFFSET   = int(os.environ.get('G1_OFFSET', -45))
 # every sample uses REPEAT. SAMPLES is overridden to len(REPEATS) when set.
 _rs = os.environ.get('G1_REPEAT_SET')
 REPEATS  = [int(x) for x in _rs.split(',')] if _rs else [REPEAT] * SAMPLES
+# G1_LOOP=1: repeat the whole ext band forever (until a SUCCESS or abort),
+# firing ONE rotating depth from REPEATS per pass (fast passes; all depths get
+# covered across passes, every point re-attempted - glitch success is stochastic).
+LOOP = os.environ.get('G1_LOOP', '0').lower() not in ('0', '', 'no', 'false')
+# G1_MAX_PASSES=N: in LOOP mode, stop gracefully after N band passes (0 = run
+# forever). Lets an unattended run be bounded (e.g. 3 passes then shutdown).
+MAX_PASSES = int(os.environ.get('G1_MAX_PASSES', 0))
 # The TIO that is wired to NRST (pin 7). It both drives reset low and triggers
 # the glitch on its own release edge - one pin, no separate sense wire.
 NRST     = os.environ.get('G1_NRST', 'tio4').lower()
@@ -124,6 +137,13 @@ COOLDOWN = float(os.environ.get('G1_COOLDOWN', 0.1))
 # only (re)loaded from the option bytes on a TRUE POWER-ON RESET, so a warm NRST
 # (power held) never reopens the window.
 TRIGGER  = os.environ.get('G1_TRIGGER', 'power').lower()
+# G1_EXT_TRIG=<tioN>: route the CW glitch trigger to an EXTERNAL pin instead of
+# the NRST edge. This is the mkesenheimer re-anchor: the bench scope watches VCAP
+# (Ch1), fires its rear Trig-Out pulse the instant VCAP rises through ~0.6V on a
+# natural cold boot, and that pulse enters the CW on this TIO pin = t=0 at the
+# TRUE VCAP-rise instant (the proven anchor), not the NRST/rail edge. Use with
+# G1_TRIGGER=por (natural cold boot, NRST floats). Empty = legacy NRST trigger.
+EXT_TRIG = os.environ.get('G1_EXT_TRIG', '').lower()
 # Power-off dwell for a clean cold POR each shot. VCAPs are PULLED on this rig
 # (see RIG NOTE above), so the core rail drops almost instantly on power-off and
 # we do NOT need the ~1s that discharging 2.2uF would have required -> 200ms is a
@@ -170,9 +190,11 @@ def setup_scope():
     s.glitch.width = WIDTH
     s.glitch.offset = OFFSET
     s.glitch.repeat = REPEAT
-    s.io.glitch_lp = True
-    s.io.glitch_hp = True
-    s.trigger.triggers = NRST                 # trigger on the NRST release edge
+    s.io.glitch_lp = GLITCH_LP
+    s.io.glitch_hp = GLITCH_HP
+    s.trigger.triggers = EXT_TRIG or NRST     # EXT_TRIG = scope VCAP-rise pulse; else NRST edge
+    if EXT_TRIG:
+        setattr(s.io, EXT_TRIG, 'high_z')     # external trigger pin is an INPUT (scope drives it)
     setattr(s.io, NRST, 'high_z')             # idle: reset released (line high)
     s.io.tio1 = True if BOOT0_HI else False   # BOOT0 (low = firmware)
     s.io.tio2 = 'high_z'
@@ -292,6 +314,27 @@ def teardown(hold=False):
         pass
 
 
+def sweep_plan():
+    """Yield (pass_n, ext, repeats) across the band.
+    LOOP=1: repeat the band forever, ONE rotating depth per pass (quick passes,
+    all depths covered over loops). Otherwise: a single pass with all REPEATS at
+    each point. `abort`/SUCCESS in the caller stops the (otherwise infinite) loop."""
+    pass_n = 0
+    while True:
+        pass_n += 1
+        if LOOP:
+            rpts = [REPEATS[(pass_n - 1) % len(REPEATS)]]
+            print(f'[~] pass {pass_n}: rep={rpts[0]} across {EXT_MIN}-{EXT_MAX} '
+                  f'({EXT_MIN/(CLKGEN/1e6):.0f}-{EXT_MAX/(CLKGEN/1e6):.0f}us '
+                  f'@ {EXT_STEP/(CLKGEN/1e6)*1000:.0f}ns step)', flush=True)
+        else:
+            rpts = REPEATS
+        for ext in range(EXT_MIN, EXT_MAX + 1, EXT_STEP):
+            yield pass_n, ext, rpts
+        if not LOOP or (MAX_PASSES and pass_n >= MAX_PASSES):
+            return
+
+
 def main():
     global scope, HELD
     print('=' * 68)
@@ -307,6 +350,8 @@ def main():
     print(f'ext {EXT_MIN}-{EXT_MAX} ({EXT_MIN/ (CLKGEN/1e6):.0f}-{EXT_MAX/(CLKGEN/1e6):.0f}us) '
           f'step {EXT_STEP}  offset {OFFSET} repeat set={REPEATS} '
           f'({len(REPEATS)} samp/pt, width inert)')
+    print(f'crowbar FETs: lp={GLITCH_LP} hp={GLITCH_HP}'
+          + ('  (LP-ONLY: no brownout cliff, deep recoverable notches)' if GLITCH_LP and not GLITCH_HP else ''))
     print('success = SWD enumerates.  *** confirm the wiring block first ***')
     print('=' * 68)
     scope = setup_scope()
@@ -341,12 +386,12 @@ def main():
 
     shot = 0; ok_n = 0; no_trig = 0; run_nofire = 0; abort = False
     try:
-        for ext in range(EXT_MIN, EXT_MAX + 1, EXT_STEP):
+        for pass_n, ext, pass_repeats in sweep_plan():
             if abort:
                 break
             scope.glitch.ext_offset = ext
             us = ext / (CLKGEN / 1e6)
-            for rpt in REPEATS:
+            for rpt in pass_repeats:
                 shot += 1
                 scope.glitch.repeat = rpt     # per-sample pulse depth
                 reboot_flush()
@@ -366,18 +411,18 @@ def main():
                 ok, info = swd_check()
                 trig_note = '' if fired else (' NO-FIRE' if fired is False
                                               else ' trig?')
-                lw.writerow([shot, ext, round(us, 1), rpt,
+                lw.writerow([shot, ext, round(us, 2), rpt,
                              'SUCCESS' if ok else 'nolink',
                              (info if ok else 'NO-FIRE' if fired is False
                               else 'trig?') if not ok else info])
                 logf.flush()                  # durable per-shot (survives a kill)
                 print(f'  [{datetime.now():%H:%M:%S}] #{shot} ext={ext} '
-                      f'({us:.1f}us) rep={rpt} -> {"SUCCESS" if ok else "nolink"}'
+                      f'({us:.2f}us) rep={rpt} -> {"SUCCESS" if ok else "nolink"}'
                       f'{trig_note}'
                       + (f'  {info}' if ok else ''), flush=True)
                 if ok:
                     ok_n += 1
-                    print(f'\n[***] GLITCH-1 SUCCESS ext={ext} ({us:.1f}us): {info}\n',
+                    print(f'\n[***] GLITCH-1 SUCCESS ext={ext} ({us:.2f}us): {info}\n',
                           flush=True)
                     try: os.system("spd-say -r -10 'glitch one success' 2>/dev/null &")
                     except Exception: pass

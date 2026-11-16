@@ -28,6 +28,11 @@ scope/*.png
 # LA captures (.sr = big timestamped binary session artifacts)
 *.sr
 
+# Scope waveform arrays + screenshots from characterization sessions
+*.npy
+storage-sim/chips/*/*.bmp
+storage-sim/chips/*/*.png
+
 # Vendored firmware source tree: public, pinned at tag legacy/v1.13.1,
 # re-downloadable from trezor upstream. 67 MB / 4k files - never commit.
 trezor-firmware-legacy-v1.13.1/

@@ -189,6 +189,11 @@ def validate_payload(data, nbytes):
 WIDTHS  = [int(x) for x in os.environ.get('G_WIDTH', '5').split(',')]
 OFFSET  = int(os.environ.get('G_OFFSET', -45))
 CLKGEN  = float(os.environ.get('G_CLKGEN', 166666667))  # 166.67MHz: rep5 = 30.0ns (user pick 2026-10-29); ext step ~6.0ns
+TRIG_PIN = os.environ.get('G_TRIG_PIN', 'tio3').lower()  # CW glitch trigger input.
+         # tio3 = FTDI-TX tee (legacy, standalone RDP1 test chip). In the REAL-chip
+         # HYBRID (stage-1 SWD VCAP-anchor holds RDP1 on tio3), tee the FTDI TX onto
+         # TIO2 and set G_TRIG_PIN=tio2 so stage-2 triggers off the UART burst edge
+         # while tio3 stays the stage-1 scope anchor - no mid-run rewiring.
 OUTPUT  = os.environ.get('G_OUTPUT', 'enable_only')  # enable_only = ONE
          # continuous repeat-cycle crowbar pulse - the SWD-PROVEN mode
          # (backup dumpers: 100MHz enable_only hp+lp rep 5/10). glitch_only
@@ -843,10 +848,10 @@ def reconnect(tries=5):
             g.clk_src = 'clkgen'
             g.output = OUTPUT
             g.trigger_src = 'ext_single'
-            scope.trigger.triggers = 'tio3'
+            scope.trigger.triggers = TRIG_PIN
             scope.adc.basic_mode = 'rising_edge'
 
-            scope.io.tio3 = 'high_z'
+            setattr(scope.io, TRIG_PIN, 'high_z')  # trigger pin is an input
             scope.io.tio1 = True
             scope.io.tio2 = 'high_z'
             scope.io.tio4 = 'high_z'
@@ -888,7 +893,7 @@ def main():
     g.clk_src = 'clkgen'
     g.output = OUTPUT
     g.trigger_src = 'ext_single'
-    scope.trigger.triggers = 'tio3'
+    scope.trigger.triggers = TRIG_PIN
     scope.adc.basic_mode = 'rising_edge'
     if OUTPUT == 'enable_only' and os.environ.get('G_LATCH') == '1':
         scope.io.glitch_lp = True      # legacy latch, opt-in via G_LATCH=1
@@ -900,7 +905,7 @@ def main():
         print('[+] CROWBAR ARMED: glitch_hp=True'
               + ('+glitch_lp (MAX pull)' if LP_ARM else '')
               + ' (vglitch_reset release after every shot)')
-    scope.io.tio3 = 'high_z'
+    setattr(scope.io, TRIG_PIN, 'high_z')  # trigger pin is an input
 
     ser = serial.Serial(UART, 115200, bytesize=8, parity='E',
                         stopbits=1, timeout=0.4)
