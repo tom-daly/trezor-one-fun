@@ -34,6 +34,9 @@ scope/*.png
 *.npy
 storage-sim/chips/*/*.bmp
 storage-sim/chips/*/*.png
+# Run screenshots in glitch-results (BMP/PNG, ~750 KB each); the dated .md/.txt reports stay tracked
+storage-sim/glitch-results/*.bmp
+storage-sim/glitch-results/*.png
 
 # Vendored firmware source tree: public, pinned at tag legacy/v1.13.1,
 # re-downloadable from trezor upstream. 67 MB / 4k files - never commit.

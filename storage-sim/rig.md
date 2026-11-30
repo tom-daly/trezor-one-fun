@@ -1,13 +1,19 @@
-# RIG — STM32F205 glitch bench: wiring & config (authoritative)
+# RIG — STM32F205 glitch bench: wiring & config
 
-Living hardware reference for the RDP1 glitch campaign. **This file supersedes
-the pin mapping in `CLAUDE.md` where they conflict** — correct it in place as
-the bench changes, and keep CLAUDE.md's "Rig and environment" section pointing
-here. Last updated **2026-11-02**.
+> ⚠️ **STALE for the TIO/anchor map (as of 2026-11-30).** The live wiring is now in
+> **`wiring-current.md`** — treat THAT as authoritative for the current rig. This session
+> rewired to the Siglent TRIG OUT anchor: **TIO1=OFF** (BOOT0 moved to **Pico GP12**),
+> **TIO2=UART TX tap** (NOT BOOT1), **TIO3=← Siglent rear TRIG OUT** (NOT a UART self-trigger),
+> TIO4=NRST (unchanged). **BOOT1 is the board JUMPER (currently LOW)** — never was reachable
+> via a tio (the wire didn't reach pad 28, FINDINGS:196), so the "drive TIO2 low for BOOT1"
+> note below is OBSOLETE. The boot/power/crowbar config notes further down remain useful.
+
+Living hardware reference for the RDP1 glitch campaign. The TIO map immediately below is the
+**2026-11-02** state, kept for history; see `wiring-current.md` for today's.
 
 ---
 
-## CW-Lite TIO map  (AUTHORITATIVE — user, 2026-11-02)
+## CW-Lite TIO map  (2026-11-02 — HISTORICAL; superseded by `wiring-current.md`)
 
 | CW pin | Function | Notes |
 |--------|----------|-------|
@@ -18,13 +24,13 @@ here. Last updated **2026-11-02**.
 | **Glitch SMA** | crowbar (open-drain FET → GND) on **VCAP_1 (pin 31)** | MILLIVOLT-scale pulse; `enable_only` needs `glitch_hp`/`glitch_lp` armed or it's a no-op. |
 | **io.target_pwr** | VDD supply MOSFET | `True` = 3V3 on. |
 
-> ⚠️ **Conflict with CLAUDE.md** (which still says `TIO2=high_z`, and treats
-> only TIO1=BOOT0 / TIO4=NRST): **TIO2=BOOT1 and TIO3=UART_RX are the correct
-> current wiring.** Update CLAUDE.md to match. Several scripts
-> (`rdp1_uart_test.py`, the campaign's `power_into_bootloader`) still set
-> `tio2 = 'high_z'` — on this rig that leaves **BOOT1 undriven**, which can
-> block system-bootloader entry (no `0x7F→0x79` ACK). Drive **TIO2 = False**
-> (BOOT1 low) for bootloader work.
+> **Historical note (2026-11-02) — OBSOLETE, kept for the record; do not act on it.**
+> It recorded a conflict with CLAUDE.md at the time (which said `TIO2=high_z`,
+> and treated only TIO1=BOOT0 / TIO4=NRST) and claimed "TIO2=BOOT1 and
+> TIO3=UART_RX are the correct current wiring." That held only for 2026-11-02.
+> The BOOT1 wire never reached pad 28 (see the banner above), and several
+> scripts (`rdp1_uart_test.py`, the campaign's `power_into_bootloader`) still
+> set `tio2 = 'high_z'` — check them against `wiring-current.md` before reuse.
 
 ---
 

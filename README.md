@@ -1,5 +1,11 @@
 # STM32F205 Glitching and Memory Extraction Tools
 
+> **Start here: [`PROJECT.md`](PROJECT.md)** — the current method (Joe Grand RDP2→RDP1 downgrade +
+> SRAM-payload flash dump), the current blocker, and the reading order for the living docs
+> (`storage-sim/wiring-current.md`, `storage-sim/FINDINGS.md`). The `trezor_fun.py` flow below is
+> the original 2026-10-05 approach; those scripts are no longer at the repo root and the flow is
+> superseded.
+
 This toolkit provides utilities for voltage glitching STM32F205 microcontrollers to bypass Read Protection (RDP) and extract memory contents.
 
 ## Prerequisites

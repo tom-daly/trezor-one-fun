@@ -1,0 +1,10 @@
+=== OVERNIGHT nRST exhaust START Mon Nov 30 01:07:05 AM EST 2026 ===
+--- 01:07:05 blip=3ms  window 22000-36000 step50 x8000 ---
+    blip=3ms: NO land (trig=5284 glitches)
+--- 01:58:41 blip=5ms  window 22000-36000 step50 x8000 ---
+    blip=5ms: NO land (trig=5428 glitches)
+--- 02:49:25 blip=1.5ms  window 22000-36000 step50 x8000 ---
+    blip=1.5ms: NO land (trig=5209 glitches)
+--- 03:41:29 blip=10ms  window 22000-36000 step50 x8000 ---
+    blip=10ms: NO land (trig=5868 glitches)
+=== OVERNIGHT DONE Mon Nov 30 04:29:15 AM EST 2026  RESULT: no-land ===

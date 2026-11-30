@@ -5,11 +5,56 @@ happens. Treat as history; verify current state against the rig before acting.
 
 ---
 
-## CURRENT STATE OF KNOWLEDGE (consolidated 2026-10-31)
+## CURRENT STATE OF KNOWLEDGE (summary refreshed 2026-11-30; 10-31 consolidation retained below it)
 
-This section is the living summary; it supersedes the older top matter
-(`## Next move`, `## Glitch-2 status`, and the early `## Work state` dates)
-for *current* state. The full chronological history is preserved below.
+This section is the living summary; it supersedes the older top matter for *current* state.
+The full chronological history is preserved below.
+
+### 2026-11-30 — WHERE WE ARE NOW (current phase)
+**Goal:** dump the owner's locked Trezor One flash → recover the seed. Current method = Joe
+Grand's **RDP2→RDP1 downgrade + SRAM-payload flash dump**. (The per-byte UART-crowbar flash
+read in the 10-31 block below is PROVEN on the already-RDP1 rehearsal chip but is now the
+fallback, not the primary.) Rehearsal chip = `known-answer.json` (practice board).
+
+**Rig — see `wiring-current.md` (authoritative):** Siglent rear **TRIG OUT → CW tio3** is the
+hardware anchor replacing the CW-Lite's missing SAD. Siglent CH1=VCAP, CH2=nRST. Pico drives
+mux-EN (feed cut/held) + BOOT0 (GP12). Korad KA3005D 1.19 V feed → VCAP via MAX4619 mux.
+BOOT1 = board jumper (LOW). tio1 OFF, tio2 = UART TX tap, tio4 = NRST, glitch SMA = crowbar on VCAP.
+
+**Proven THIS phase:**
+- **DOWNGRADE (RDP2→RDP1) WORKS on the Siglent anchor:** feed CUT → VCAP@0.6 V rising → TRIG OUT
+  → tio3 → crowbar, **ext ~20226**, 100 % trigger, lands in ~500 shots. In `fpb_jg_dump.land_rdp1`
+  (USE_SIGLENT=1; `sig_anchor('vcap')`/`sig_arm()`). Window 19700–20500, REPEAT 11, enable_only +
+  glitch_lp, clkgen 100 MHz, width 40 offset −45.
+- Feed-held crowbar dips VCAP to −0.24 V (feed is NOT too stiff for the glitch).
+- **The feed-held blip DOES reboot the chip** (OBL reloads, RDP reverts RDP1→RDP2) — confirmed,
+  chip alive. So the re-glitch is viable.
+- **nRST anchor jitter is TIGHT (std ~0.9 µs)** — NOT the blocker. (The ~30–40 % "no trigger" shots
+  are not missed reboots — the scope triggered each time; see "run C1 INCONCLUSIVE".)
+- nRST PIN-reset does NOT reload OBL (only a power-on reset does) → the re-glitch reboot must be a
+  `target_pwr` power blip; nRST is used only as the trigger anchor.
+
+**CURRENT BLOCKER — the RE-GLITCH (Grand's downgrade-2):** re-downgrade during the feed-held blip
+so the SRAM payload survives. **Anchor finding (2026-11-30):** the nRST@1.5 V level every re-glitch
+run used sits ~33 µs BEHIND the option-byte load (measured in the power-on boot), so the ~32k null
+shots at ext 13000–36000 (REPEAT 11 and 30) say nothing about window, crowbar recovery or probe
+load. An early anchor, **nRST@0.5 V**, lands the power-on downgrade (control: ext 13821). A
+feed-held land on it is NOT yet verified — run C1 was inconclusive. **Cause UNPROVEN.** Next = step
+3 of `PLAN_to_first_dump.md`. **NO CAP** — caps DAMP the crowbar (11-28 wall). Detail: "ROOT-CAUSE
+CANDIDATE" and "run C1 INCONCLUSIVE" (2026-11-30).
+
+**Hard-won method rules (this session):** measure, don't infer (the jitter trap); review every
+script incl. your own before running; verify review/doc claims against the CURRENT rig (rig.md's
+tio map went stale); locate a window by landing before hammering; reuse the house scripts; verify
+the precondition (does it reboot?) before concluding.
+
+**What's SUPERSEDED in the 10-31 block below:** "Current best parameters (glitch-2 … 166 MHz …
+window 181 µs)" and the "TIO1=BOOT0, TIO2=high_z" pin line are from the earlier per-byte-crowbar/
+already-RDP1 phase → use `wiring-current.md` for pins and the 11-30 params above. **Still valid
+below:** the offline decrypt chain, the hardware_salt-via-SWD path, the verdict vocabulary, CW
+config discipline, scope-is-measurement-only, USB churn, practice-vs-real.
+
+--- (10-31 consolidation retained below) ---
 
 ### Proven facts
 - **RDP1 readout-protection bypass is SOLVED and reproducible.** A single
@@ -5332,3 +5377,904 @@ STRATEGIC: this replaces the per-shot readmem farm as primary (66-chunk
 glitch2_chain stays as fallback/for non-glitchable boots). 3a's per-command
 glitch method (what our glitch2 farm implements) is his SAME method - so our
 farm parameters/flow are validated by a 3-year-refined public process.
+
+## 2026-11-16 — GRAND downgrade2 PORTED: blip ladder proves SRAM remanence is the wall
+- Re-landed RDP1 (shot#376, 193.24us rep11), payload verified, FPB armed
+  (FP_CTRL=0x261, remap tbl 0x20000020 entry0=0x20000331 = stage2 vector).
+- Grand's ACTUAL downgrade2 (fetched his notebook 3b): NOT a full power cycle -
+  a 1.5ms power BLIP + SAME glitch re-applied, BOOT0 high; payload rides in SRAM;
+  SRAM-boot (dead BOOT1!) runs stage1 directly -> FPB arm + UART greeting is his
+  success oracle; then BOOT0-low NRST -> flash-boot stage2 where HIS flash reads
+  work. His rig: Husky SAD, ext_offset 1000-2000 (!), width 60-100, lp-only,
+  115200 8E1, 0x55 probes. NOTE his t=0 frame = SAD pattern on the power trace,
+  hence his much smaller offsets.
+- OUR blip ladder (fpb_jg_dump.py phase 4): 1.5/3/5/10/20/30ms x 40 shots each,
+  same glitch (193us rep11): anchor trigger fires 40/40 at every depth (VCAP
+  dips + rises, chip reboots) but UART NEVER greets -> payload SRAM dies through
+  even the shortest achievable blip. USB cmd latency ~1-2ms floors the true
+  off-time near 3-5ms; caps pulled => no remanence (matches Nov-2 clone data:
+  0/8 survive >=20ms caps-off). Longer blips only worse.
+- The earlier DEBUGEN/suppression theory from the transcript is DISPROVEN
+  (Nov-15 HARD_DETACH already showed debugger state irrelevant; today's silent
+  lockup after clean DEBUGEN clear matches the RDP2-flash-access silicon rule).
+- CONCLUSION: the faithful Grand flow is BLOCKED ONLY BY SRAM REMANENCE on this
+  rig. FIX OPTIONS: (a) re-fit BOTH VCAP caps (clone data: 100% remanence <=30ms
+  with caps) then re-tune the landing sweep with caps on (rep up, ext rescan);
+  (b) if the 305D 1.2V feed is wired: hold VCAP externally through the 3.3V blip
+  (core domain rides, SRAM lives - the mux-rig trick). Either needs a landing
+  retune. THEN the full chain (downgrade2 SRAM-boot greeting -> flash-boot
+  stage2 -> CMD_READCRC dump) runs unmodified.
+
+## 2026-11-16 (bench) — COMP header mapping SETTLED by board inspection
+User confirmed on the board/schematic: COMP.H1 = PIN 31 (VCAP_1) + GND +
+COMP.C2 (2.2uF); COMP.H2 = PIN 47 (VCAP_2) + COMP.C3. This corrects the
+2026-10-24 entry that mislabeled H2 as pad 31 (the 10-27 entry was right).
+With caps removed, COMP.H1's signal pin is a direct tap on the crowbar's
+VCAP_1 net -> it is the Korad weak-feed attach point:
+Korad(+) -> 10R -> COMP.H1 pin31; Korad(-) -> COMP.H1 GND.
+
+## 2026-11-16 (bench) — fpb_jg downgrade REGRESSED after pin-31 ext-supply mod (0 land / 1450 shots)
+Rig: new pin-31 (VCAP_1) addition = external ~1.59V source through a **10Ω series
+resistor** into VCAP; measured 1.19V / 40mA at pin31 with the hold connected.
+Plan was to keep the hold DISCONNECTED for step 1 (VCAP-rise anchor needs VCAP to
+actually rise) and fit it at the step-3.5 pause for stage 4 (SRAM remanence).
+
+Preflight (all GOOD): CW opens, clkgen locks 100MHz, `target_pwr` gates; ST-Link
+claimable (earlier `Errno16 Resource busy` was transient USB contention, cleared by
+a chip reset; clean probe then gave `Errno5 I/O` = ST-Link claimed, target refused =
+**RDP2 signature**, as expected).
+
+TEST: `MAXSHOTS=2500 fpb_jg_dump.py`, defaults ext 19200-19450 / rep11 / lp-only.
+RESULT: **~1450 shots, 0 RDP1 landings.** Yesterday the SAME params landed at
+**shot #718** (see 2026-11-15 STAGE-1 SUCCESS, ext=19317). Aborted by user to
+power-cycle the rig and retry.
+
+INTERPRETATION: downgrade regressed coincident with the pin-31 mod. Suspects:
+ 1. The **10Ω (and its tap) still loads VCAP** even with the external supply pulled
+    -> damps the crowbar amplitude and/or softens the VCAP-rise edge the tio3 anchor
+    triggers on. (Crowbar node = pin31; added series R / stub C changes both the
+    glitch and the anchor.)
+ 2. Anchor may not be firing at all. `land_rdp1` prints only shot counts, NOT trigger
+    counts -> cannot distinguish "fired-but-missed" from "never fired" from the log.
+NEXT RETRY ACTIONS:
+ - Instrument `land_rdp1` to print `trig N/shot` (scope.capture() False=fired) so we
+   see immediately whether the anchor is live.
+ - Verify whether pulling the external supply removes the 10Ω from the VCAP node
+   entirely; if the 10Ω/tap stays in-series, remove it for step 1 and re-test the
+   bare-VCAP downgrade (should reproduce the #718 land).
+ - Only after the downgrade lands again, reintroduce the hold at the step-3.5 pause.
+
+## 2026-11-16 (bench) — SANITY POKE: blip-POR reverts RDP2 -> SRAM-boot disabled; hold kills the re-glitch anchor; NRST is the path
+After the full blip ladder missed (1.5-30ms, all trig~0, best=b''), ran a no-downgrade
+SWD probe (sanity_poke.py). RESULT: **SWD will NOT open -> chip is back at RDP2.** So
+the step-4 power BLIPS cause a real POR that RELOADS the option bytes = RDP2 restored.
+KEY DEDUCTION: at RDP2, SRAM/system boot is DISABLED (see 2026-11-15 BOOT1-inert: every
+boot mode collapses to main flash). So after each blip the chip boots MAIN FLASH at
+RDP2, never the SRAM payload -> stage1 can't greet, regardless of SRAM retention.
+=> **SRAM remanence was NOT the wall** (corrects 2026-11-16 "GRAND downgrade2 PORTED").
+The real wall: the downgrade2 re-glitch must RE-OPEN SRAM-boot during the blip boot, and
+that re-glitch needs the VCAP-rise anchor -- which the external core HOLD flattens
+(trig 0/40 all rungs; 2/40 only at 20ms). So the hold is actively counterproductive for
+step 4: preserves SRAM but destroys the trigger the re-downgrade needs.
+STAGE 1-3 all solid this session: downgrade landed shot #59 (ext 19258), payload
+verify=OK, FP_CTRL EN=1, RDP=0xff. The 10-ohm pin-31 series R does NOT hurt the
+downgrade.
+PIVOT (matches untested plan ~line 5304 "downgrade once, NRST loop, check state holds"):
+reboot via NRST, NOT a power blip. Our downgrade persists across NRST soft resets (no
+POR -> RDP1 holds) and NRST preserves SRAM -> SRAM-boot stays allowed -> stage1 re-runs
+with NO re-glitch, NO blip, NO hold needed. NEXT: pull the hold, fresh downgrade ->
+stage3 -> NRST(BOOT0 high) reboot -> poke 0x55 for stage1 greet.
+
+## 2026-11-16 (bench) *** NRST PIVOT WORKS: stage1->stage2 reached, RDP1 PERSISTS across NRST ***
+nrst_reboot_test.py (hold OFF). Downgrade landed shot #48 (ext 19247, trig 48/48).
+stage3: FP_CTRL=0x261 (EN=1) RDP=0xff. Then:
+ - POKE-A (debugger attached, post-SYSRESETREQ): b'\xffExecuting payload: stage 1!' GREET
+ - swd_release + NRST pulse (BOOT0 high, NO power cut)
+ - POKE-B (after NRST): b'\xffExecuting payload: stage 2!' GREET
+ - RDP-after-NRST: SWD open, RDP=0xff -> RDP1 PERSISTED ACROSS NRST
+=> CONFIRMED: NRST (pin reset, no POR) preserves the glitched RDP1 AND SRAM, so the
+payload advances stage1->stage2 with NO re-glitch, NO power blip, NO hold. THE PIVOT:
+replace the Grand downgrade2 blip ladder (which POR-reverts RDP2 -> SRAM-boot disabled
+-> stuck at stage1-never) with a single NRST pulse. stage1 greet proves UART was never
+the issue; the blip loop's best=b'' was purely the RDP2 reversion. Stage-2 greeting =
+FPB/SRAM-flag redirect reached. OPEN: does CMD_READCRC from stage2 return REAL flash, or
+hit the RDP2-flash-access wall (2026-11-15)? -> next test.
+
+## 2026-11-16 (bench) — NRST path reaches stage2 but FLASH READ times out (RDP2 access wall / needs glitch-2)
+dump_via_nrst.py: downgrade #54 -> stage3 -> NRST -> stage2 greeted ("Executing payload:
+stage 2!"). CMD_READCRC 256B @0x08008000 -> **TimeoutError** (no 8-byte echo). stage2 is
+alive but the flash read returns nothing -> consistent with the RDP2 flash-access wall
+(2026-11-15): the LDR from flash faults, stage2 dies mid-command. Matches the "TWO
+glitches total" decode (line ~5290): glitch-2 must fire DURING the stage2 flash read to
+bypass the access check; this dump fires only glitch-1. NEXT: (a) isolate protocol vs
+flash-wall by CMD_READCRC of SRAM 0x20000000 (known-readable) via stage2; (b) if flash-
+specific, add glitch-2 timed to the stage2 read. NRST pivot itself is proven + repeatable.
+
+## 2026-11-16 (bench) *** CONFIRMED: read protocol OK, FLASH blocked = RDP2 access wall (glitch-2 needed) ***
+isolate_probe.py: downgrade #63 -> stage2. CMD_READCRC SRAM 0x20000000 x64 = **OK**,
+non-FF 64/64, head=00100020 01030020 55030020 (= payload vector table) -> stage2 command
+loop + read_crc protocol fully work. CMD_READCRC FLASH 0x08008000 x64 = AssertionError
+'data 26' (partial/faulting read) -> flash access faults inside stage2.
+=> DEFINITIVE: read path is fine; FLASH specifically is blocked by the RDP2 hardware
+access rule, NOT protocol/NRST/10-ohm. Remaining wall = glitch-2: fire the VCAP crowbar
+DURING the stage2 flash LDR to bypass the RDP2 access check ("two glitches total").
+NRST pivot validated 4x this session (downgrade lands #48/#54/#63; stage1->stage2 every
+time). Dial-in TODO: replace fpb_jg_dump step-4 blip ladder with the single NRST reboot.
+
+## 2026-11-16 (bench) — BOOT0-low flash-boot test: payload NOT reached -> glitch-2 confirmed required
+boot0low_test.py: downgrade #65 -> stage3 (FP_CTRL EN=1, RDP=0xff) -> swd_release ->
+NRST with BOOT0 LOW. Greeting = b'' (silent). => the FPB arming does NOT survive the NRST
+into a flash-boot; with BOOT0 low the chip just boots main flash and the payload never
+runs. CONCLUSION: stage1->stage2 advances via SRAM-preserved state across NRST (SRAM flag),
+NOT via an FPB redirect from flash-boot. stage2 is reachable ONLY in SRAM-boot context
+(BOOT0 high), where the RDP1 rule blocks SRAM-executed code from reading flash. No
+flash-boot shortcut -> glitch-2 (crowbar during the stage2 flash LDR) is REQUIRED.
+
+## 2026-11-16 (bench) — CAVEAT to the BOOT0-low finding + existing-tooling reconciliation
+The BOOT0-low "payload not reached" result above is SPECIFIC to Grand's payload_f2.bin
+(its stage1->stage2 advance is via SRAM-preserved state, not an FPB reset-vector remap).
+fpb_glitch_dump.py uses a DIFFERENT custom inline-asm stage1 that remaps 0x0/0x4 via the
+FPB and (docstring, validated 2026-11-15) claims the armed FPB SURVIVES NRST into
+flash-boot, reaching stage2 in FLASH-BOOT context. So "FPB doesn't survive NRST" is NOT
+general - it's a property of Grand's payload. Existing tooling to build on, not reinvent:
+fpb_glitch_dump.py (custom FPB-remap, flash-boot reads), glitch2_chain.py / _dryfire.py /
+_bootrom_entry.py (glitch-2 experiments), loop_fulldump.sh. Today's NRST pivot is the fix
+for fpb_jg_dump (Grand port); fpb_glitch_dump already uses NRST warm resets.
+
+## 2026-11-23 — MAX4619 mux detour SHELVED; real blocker is software (BOOT0-low stage2)
+
+Re-read Grand's actual notebook + payload (docs/archive/stm32-fault-injection):
+his method is TWO downgrade glitches + a **BOOT0-LOW NRST into stage2**, and the flash
+read needs **NO glitch** — stage2 runs in flash-boot application context where RDP1
+permits flash reads (RM0033: at RDP1 flash reads allowed only when booting from flash;
+blocked from debug/SRAM-boot/bootloader context). FPB (FP_CTRL) survives the NRST pin
+reset because it is cleared only by power-on reset.
+
+=> Our earlier "flash blocked = RDP2 wall, need glitch-2" conclusion was from a BOOT0-**high**
+reboot (bootloader context — of course blocked). NOT a true RDP2 wall. Likely no glitch-2 needed.
+-> this SUPERSEDES the "glitch-2 required" direction.
+
+Our port straddles Grand's tail:
+- fpb_jg_dump_nrst.py (BOOT0 HIGH) -> stage2 greets, flash faults (wrong context)
+- scratchpad boot0low_test.py (BOOT0 LOW) -> stage2 SILENT (FPB didn't carry into flash-boot)
+REAL OPEN PROBLEM: why stage2 is silent on BOOT0-low. Candidates: our stage1 was armed via
+SYSRESETREQ-while-attached (not Grand's SRAM-boot), debug-domain/FPB state across swd_release+NRST.
+This is a sequencing/software fix, not an injection or SRAM-hold problem.
+
+MAX4619 analog-mux injector: built the full bare-chip wiring (see docs/max4619-vcap-glitch-wiring.md)
+but SHELVED. It only improves injection cleanliness (holds VNORMAL without fighting the crowbar);
+does not touch the BOOT0-low blocker. Blocked on an always-on V+ rail:
+- CW pins 1/20 "5V" = Not Connected on CW-Lite (CW-Pro only). 0 V. Dead pad.
+- CW pins 3/18 3.3V = switched by io.target_pwr -> collapses in the gap. Unusable as V+ (ok as GND).
+- ST-Link VDD read ~0.9V standalone (not a driven supply); VAPP = sense input, not a supply.
+- Viable always-on V+: USB 5V (charger/port) or bench-PSU 2nd channel. Deferred.
+
+DECISION: drop MAX4619 + the 5V hunt for now. The crowbar + external 1.19V-through-10Ω hold
+ALREADY lands the downgrade (proven earlier this session) and holds VCAP. Next step = pure
+software: replicate Grand's stage1-arm -> BOOT0-low + NRST -> stage2 read, instrument the silence.
+
+## 2026-11-26 — MAX4619 mux bench-verified (standalone)
+Bare-chip build wired (V+=5.16V USB on pin16 w/ 10uF; EN=GND; X1=VNORMAL 1.19V;
+X0=GND; gate=pin11 A w/ 100ohm pull-up to 5V; out X=pin14 -> 10ohm -> VCAP pin31).
+Standalone switch test (no CW): meter X = 1.19V idle (pull-up holds A high -> X1);
+jumper pin11->GND drops X to ~0V (X0). Switch confirmed functional. MAX un-shelved.
+Next: reconnect CW gate, powered bring-up (target boot + VCAP hold + test shot).
+
+## 2026-11-26 — MAX4619 bench bring-up complete; DC pull-down is the WRONG glitch metric
+Powered bench verify (scope CH1=VCAP pin31, CH2=gate pin11, Siglent via vxi11):
+- V+ = USB 5.16V on pin16; VCAP hold (gate idle high -> X1 VNORMAL) = 1.17V (meas MEAN). OK.
+- Gate: scope triggers on CH2 NEG when CW fires (needs scope.arm() THEN glitch.manual_trigger();
+  manual_trigger alone = no-op). So CW drives the gate low. OK.
+- Mux switch confirmed unpowered earlier (X->0 when pin11 grounded).
+DC pull test (hand-ground pin11, chip RUNNING): VCAP 1.17->1.13V (10ohm), ->1.04V (10ohm shorted).
+INTERPRETATION: the running LDO holds VCAP up against a *sustained* ground; mux Ron + LDO dominate
+at DC. BUT this DC/mean measurement CANNOT see the real glitch (a ~100ns transient averaged out
+over the ms scope window). So VCAP-not-collapsing-at-DC does NOT predict glitch strength. Grand uses
+this same mux+Ron successfully. => stop using DC-pull as a proxy.
+NEXT: real test = fire during power-UP, check RDP->0xFF (downgrade lands). Scope OFF VCAP first
+(damps injection, CLAUDE.md). Restore 10ohm. Use the existing land_rdp1 path with the mux in place.
+Scope quirk logged to siglent skill: SCDP returns BMP (BM magic), not PNG -> convert via PIL.
+
+## 2026-11-26 — MUX breaks the VCAP-rise trigger (trig=0); move anchor to VDD
+First real downgrade attempt WITH the mux inline (land_rdp1, scope off VCAP, 10ohm restored):
+every shot -> "Timeout in OpenADC capture(), no trigger seen" (30/30, trig=0). CAUSE: the mux
+holds VCAP at VNORMAL through the target_pwr off/on cycle, so VCAP never falls+rises -> the
+tio3 VCAP-rise anchor has no edge to fire on. This is intrinsic to the hold (mux idle-connects
+VCAP->X1=VNORMAL whenever gate is high; can't let VCAP drop without also killing the idle rail).
+FIX: move the tio3 trigger tap from VCAP (pin31) to VDD (pin32) -- VDD still cycles 0->3V3 on
+target_pwr, giving a clean rising edge. THEN re-sweep ext_offset WIDE (old 19200-19450 was tuned
+to VCAP-rise; VDD-rise occurs at a different time, so the glitch window moves).
+
+## 2026-11-26 — VDD anchor (tio2) FIXED the trigger; but no downgrade land at repeat=11
+Moved trigger tap VCAP(pin31)->VDD(pin32) on tio2 (tio3 now carries UART, tio2 was free).
+Wide sweep ext 2000-40000 (20-400us) step100 x3 shots, trigger=tio2, rep=11, mux inline:
+  -> trig = 1140/1140 (100%). VDD-rise anchor is rock solid, dead-trigger problem solved.
+  -> NO RDP1 land anywhere in 20-400us.
+Interpretation: timing anchor good, but glitch not faulting. Prime suspect = STRENGTH: the mux
+(Ron + 10ohm in the VCAP path) makes a weaker crowbar than the old DIRECT CW crowbar that landed
+at rep=11. NEXT: scope-characterize the actual VCAP dip (CH1 on VCAP, trigger CH2=gate, fire rep=11,
+measure depth/width at ns scale) to separate strength-vs-timing before another blind sweep; then
+bump repeat and/or drop series R as indicated.
+
+## 2026-11-26 — MAX4619 mux is too weak to crowbar VCAP (Ron-limited); revert glitch to direct crowbar
+Scope strength test (CH1=VCAP, trigger CH2=gate, fire on running chip, measure C1 MIN):
+  idle min 1.12V; rep=11 ->1.12 ; rep=50 ->1.14 ; rep=200 ->1.12 ; rep=1000 ->1.14 ; rep=3000 ->1.12V.
+=> VCAP does NOT dip even for a 30us pull. Gate fires + mux switches (confirmed), but mux Ron (+10ohm)
+is tens of ohms; the STM32 core LDO out-sources that path and holds VCAP ~1.12V. A crowbar needs <1 ohm
+to beat the LDO. Matches the DC hand-ground test (1.04-1.13V). This is why the 1140-shot VDD sweep
+found no land: the glitch is simply too soft through the mux.
+PROVEN CONTRAST: the OLD DIRECT CW-Lite crowbar (glitch SMA straight on VCAP, near-short) landed the
+downgrade at rep=11 earlier this campaign.
+DECISION/OPTIONS for the glitch path:
+  (A) revert glitch to the DIRECT CW crowbar on VCAP (proven); use the MAX4619 only for the VNORMAL
+      hold, sequenced so it doesn't fight (disconnect/deselect VNORMAL during glitch-1). PREFERRED.
+  (B) parallel all 3 MAX4619 channels + remove 10ohm to cut Ron (~3x) -- still tens of ohms, likely
+      insufficient vs the LDO. Low confidence.
+  (C) Grand-style DRIVEN V_glitch (regulated low rail, not GND through Ron) -- more hardware.
+KEEP: the VDD(pin32)->tio2 trigger anchor is solid (trig 1140/1140) regardless of glitch path chosen.
+
+## 2026-11-26 — Direct-crowbar + tio3(VDD) anchor: trigger perfect, coarse scan no-land (sparse)
+Reverted to simple rig (mux + 1.19V DISCONNECTED; direct CW crowbar on VCAP pin31; trigger tap
+moved to tio3 on the CW-switched VDD rail). Coarse sweep ext 2000-40000 step100 x3 shots, rep=11:
+  -> trig = 1140/1140 (100%, VDD anchor solid). NO land.
+Not a strength failure this time -- a SAMPLING failure: 3 shots/ext is far too sparse for a
+probabilistic downgrade (the proven land_rdp1 hammered a NARROW window 19200-19450 with ~6000 shots,
+~24 hits/ext). Coarse scan is only good for bracketing, not landing.
+NEXT (surest path): mux/1.19V are OFF so VCAP rises freely again -> move tio3 trigger BACK onto
+VCAP(pin31), run the ORIGINAL proven land_rdp1 (window 19200-19450, dense) = exact known-good rig.
+Alt: keep VDD anchor, measure VDD->VCAP rise delay on scope to pin the window, then dense-hammer it.
+Rig left: paused/powered down 2026-11-26. wiring-current.md reflects the direct-crowbar state.
+
+## 2026-11-28 — SCOPE PINS THE REAL BUG: VDD anchor window was ~1.14ms too early
+Re-read Grand's F2 notebook + payload start.S (see new fpb_jg_dump_nrst_boot0low.py):
+confirmed the dump path is RDP1 downgrade (crowbar) -> load payload -> stage1 arms
+FPB -> **BOOT0-LOW NRST** -> FPB remaps flash reset vector into SRAM _stage2, which
+runs in FLASH-BOOT context where RDP1 permits flash reads (no glitch-2). Our old
+fpb_jg_dump_nrst.py held BOOT0 HIGH at the final reset -> SRAM-boot context -> flash
+faults; its "needs glitch-2" note was a MISDIAGNOSIS. New script drives BOOT0 LOW
+(change 1) and skips the post-arm SWD re-attach (change 2, VERIFY_FPB=0; re-attach is
+suspect for disturbing the armed FPB).
+
+BENCH (scope, Siglent CH1=VCAP pin31, CH2=VDD pin32, both DC1M; tio3 anchor = VDD):
+- Crowbar FET HEALTHY: VCAP idle = 1.15V (not clamped to 0). VDD = 3.26V.
+- There are NO VCAP decoupling caps populated (confirmed by user). So the slow VCAP
+  rise below is the STM32F2's intrinsic core-LDO startup, not a cap.
+- WAVEFORM DECODE (500MSa/s, 2ns/pt), 8 clean power cycles, NO glitch:
+  **VCAP rises 1139us AFTER the VDD edge, jitter ~1us (spread 1us over 8 cycles).**
+  0.6V->1.0V in the same us (sharp rise at +1139us).
+- IMPLICATION: the proven land window EXT 19200-19450 was anchored on VCAP-RISE
+  (192.0-194.5us after the core comes up). We moved the anchor to VDD (pin32), which
+  LEADS VCAP by 1139us, so the SAME physical instant is at ext = 19200..19450 + 113900
+  = **ext 133100-133350**. The 19200-19450 window on the VDD anchor fires ~1ms before
+  the core is even powered -> dead time -> explains all the recent no-lands
+  (incl. the 3050-dry and the mux-era VDD sweeps).
+- Jitter ~1us means the VDD anchor is as tight as a VCAP anchor; no rewire needed,
+  just shift the window by +113900 ext.
+
+ACTION: re-centered run live: EXT 132900-133600 (computed center + margin), REPEAT=11,
+MAXSHOTS=11000, trigger=tio3(VDD), direct crowbar on VCAP, mux/1.19V out. Same script
+lands RDP1 then runs the BOOT0-low FPB test (stage2 greet => flash dump, no glitch-2).
+Scope stayed ON VCAP during these characterization captures (passive, no glitch); for
+the live sweep it's measurement-only as usual.
+NOTE/TOOL: Siglent SCDP screenshots render stale menu states intermittently this
+session; PAVA measurements + C1:WF? DAT2 waveform decode are reliable, screenshots are
+not — trust the decoded numbers.
+
+## 2026-11-28 (cont) — FPB arms perfectly; flash-boot reset-remap FAILS (garbage vector)
+Window re-center CONFIRMED solid: 3 independent lands at ext 133101 / 133112 / 133305
+(all inside scope-predicted 133100-133350). Downgrade is solved on the VDD anchor.
+
+Diagnostic fpb_diag_flashboot.py (land -> load payload -> SYSRESETREQ stage1 -> read
+FPB regs -> BOOT0-low NRST -> re-attach SWD, halt, read PC):
+- stage1 arms the FPB EXACTLY per Grand's start.S:
+  FP_CTRL=0x261 (EN=1), FP_COMP0=0x00000005 (match addr 0x04, enabled),
+  FP_REMAP=0x20000020 (vtable slot holding _stage2+1), RDP=0xff.
+- AFTER BOOT0-low NRST, SWD re-attaches (core alive, not dead), halt+read:
+  DHCSR=0x02030003 (S_HALT=1, S_REGRDY=1, S_RESET_ST=1, S_LOCKUP=0),
+  **PC=0xFFFFFFFE  SP=0xFFFFFFFC  LR=0xFFFFFFFF** = all-Fs garbage.
+=> The reset-vector fetch delivered a BAD pointer -> fault at reset entry -> stage2
+   never runs. NOT a UART failure, NOT an in-stage2 crash. Core faults immediately.
+
+CONTRAST: old BOOT0-HIGH (SRAM-boot) greeted "stage 2". So the FPB reset-vector REMAP
+works in SRAM-boot but NOT in flash-boot on this STM32F205. Two candidate causes:
+  (1) This silicon rev does not honor FPB remap of the INITIAL reset-vector fetch in
+      flash-boot (reset fetch bypasses FPB) -- a known rev-specific FPB subtlety
+      (cf. picopwner / lolwheel). Then PC comes from flash 0x08000004 directly.
+  (2) ...and flash 0x08000004 reads 0xFFFFFFFF (no valid salt-firmware vector at the
+      flash-boot reset vector) -> 0xFFFFFFFE PC -> lockup-like fault.
+Ruled out earlier: suspect #1 (SWD re-attach disturbing FPB) -- VERIFY_FPB=0 also silent.
+
+NEXT CANDIDATES (not yet tried):
+- Confirm salt-firmware is actually resident at 0x08000000 (flash-boot needs a valid
+  vector there). If absent, that alone explains the garbage vector.
+- If FPB reset-remap is unsupported in flash-boot here: patch a POST-reset flash
+  instruction (branch into stage2) instead of remapping the reset vector; or set VTOR
+  + a flash-resident trampoline. (Grand remaps the reset vector; may be rev-dependent.)
+- Compare our built payload_f2.bin vtable/link vs Grand's known-good binary.
+TOOLS: fpb_jg_dump_nrst_boot0low.py (BOOT0-low dump, VERIFY_FPB env), fpb_diag_flashboot.py
+(PC readback). Proven run window: EXT 132900-133600, REPEAT=11 (lands ~200-400 shots).
+
+## 2026-11-28 (cont) — ROOT CAUSE: transient-RDP1 masks flash-boot; NRST-pivot can't read flash
+Clean (no-glitch) boot: SWD BLOCKED -> chip is REAL **RDP2** (option byte). SWD only
+opens after the downgrade glitch. User CONFIRMS salt-firmware IS flashed at 0x08000000.
+
+Bare flash-boot test (fpb_diag_bareflash.py): land RDP1 (glitch) -> BOOT0-low NRST ->
+re-attach SWD, halt: SWD RE-ATTACHES (transient RDP1 persists across the pin NRST) but
+PC=0xFFFFFFFE, SP=0xFFFFFFFC, flash reset vector reads 0xFF -- EVEN WITH NO FPB and
+firmware present. => In the transient-glitched RDP1 state, the core's own flash-boot
+fetch is MASKED (reads 0xFF), same as SWD-flash was known to be masked at RDP1
+(RDP1_TO_DUMP: "flash 0x08000000 faults at RDP1, SRAM reads").
+
+THE CONTRADICTION that sinks the FPB/NRST-pivot path:
+- To load the stage2 payload + arm the FPB you need SWD => transient RDP1 (via glitch).
+- To let stage2 READ flash in flash-boot you need flash UNMASKED => clean RDP2 (app
+  reads its own flash) or REAL RDP1 -- NOT transient-masked RDP1.
+- The pin NRST PRESERVES the transient RDP1 (SWD still works after) => flash stays
+  masked => flash-boot reset vector = 0xFF => lockup. stage2 never runs; and even if
+  it did, it couldn't read flash in this state.
+So the 2026-11-16 "NRST PIVOT" premise (carry the downgrade through NRST, read flash in
+flash-boot) is contradicted: the transient downgrade that opens SWD also masks flash,
+and it rides through the NRST, so flash-boot can't read.
+
+WHAT THIS DOESN'T BREAK: the downgrade itself is solid (RDP2->transient RDP1, SWD+SRAM),
+and the WINDOW is now dialed on the VDD anchor (ext ~133100, lands in 200-400 shots).
+
+DIRECTION:
+- The PROVEN flash-dump path is glitch-2 (voltage-glitch the system-bootloader Read
+  Memory RDP check), already SOLVED per RECOVERY_PLAN/RDP1_TO_DUMP (recovered PIN+seed
+  2026-11-03). That does NOT depend on flash-boot or FPB.
+- Grand's FPB/flash-boot alternative needs flash UNMASKED at the stage2 boot. Options to
+  make it viable: (a) PERMANENT RDP2->RDP1 option-byte downgrade (so flash-boot app
+  reads work after a clean reset), or (b) re-glitch DURING the stage2 flash fetch
+  (Grand's downgrade2 timing) -- not a clean NRST. Both are more work than glitch-2.
+RECOMMENDATION: park the FPB/NRST-flash-boot path; use the dialed window + the proven
+glitch-2 bootloader dump. Keep the ext~133100 VDD-anchor window (this session's win).
+
+## 2026-11-28 (cont) — THE FIX (from Grand's slides): final reset must be SOFT, not pin-NRST
+Read Grand+Wouters REcon 2026 slides (docs/archive/.../slides/failure_not_an_option_recon2026.pdf).
+They contain the EXACT method ("NEW RDP2 ATTACK METHODOLOGY") and a Discord note from
+Lennert hitting OUR identical wall:
+  Lennert: "downgrade works... reading back payload from SRAM works fine. But no matter
+  what power cycle duration I use I cannot get the payload to execute... likely the option
+  bytes are re-evaluated and we end up back in RDP2, prohibiting boot from SRAM."
+
+Grand's methodology steps (slides), vs ours:
+  1 downgrade RDP2->RDP1 (glitch)      -- us: OK (ext 133100)
+  2 load payload to SRAM               -- us: OK
+  3 execute stage1 from SRAM (BOOT0=1,BOOT1=1), SRAM persists -- us: SYSRESETREQ (OK; our
+    soft-reset neatly avoids the SRAM-remanence/cap requirement Grand needs for a power cycle)
+  4 stage1 arms FPB                    -- us: OK (FP_CTRL EN=1)
+  5 **"Perform a SOFT RESET with BOOT0=0" -> flash-boot**  -- us: WE USED A PIN NRST (tio4) = BUG
+  6 FPB remaps reset vector -> stage2 runs; "MCU still thinks it's executing from flash";
+    "now in an RDP1 state with flash accessible"
+  7 stage2 reads all flash
+
+ROOT CAUSE: a pin NRST (or power cycle) RE-EVALUATES the option bytes -> reverts toward RDP2
+-> transient downgrade lost -> flash masked -> reset vector 0xFF -> 0xFFFFFFFE (exactly our
+bare-flash + FPB results). A SOFT reset (SYSRESETREQ) resets the core but does NOT reload
+option bytes, so transient RDP1 (flash readable) AND the armed FPB BOTH persist -> stage2
+runs in flash-boot context and reads flash. Every step we did was right EXCEPT the reset TYPE
+at step 5.
+
+Other Grand facts worth noting (hardware gap, not blockers):
+- At RDP2 only flash-boot is available (BOOT0 ignored); SRAM/system boot need RDP1.
+- Grand uses CW-Husky (200MHz, SAD trigger on NRST, controlled target-power slew), EMFI
+  option (ChipSHOUTER+CNC). Downgrade window is "very early, before ROM bootloader." Our
+  ext~133100 (~192us after reset-release/VCAP-up) is consistent with his "~200us after reset".
+- Grand confirms "never observed corruption/wipe" with the downgrade; the risky part is
+  glitching the bootloader Read Memory (can wipe) -- the FPB path avoids that.
+
+FIX IMPLEMENTED: fpb_jg_dump_softreset.py -- step 5 uses sysreset() (SYSRESETREQ) with BOOT0=0
+instead of a pin NRST. Testing now.
+
+## 2026-11-28 (cont) — soft reset ALSO 0xFFFFFFFE; real gap = PARTIAL downgrade (flash-boot masked)
+Tested fpb_jg_dump_softreset.py (step5 = SYSRESETREQ, not pin NRST): stage2 still SILENT.
+fpb_diag_softreset.py PC readback after the SOFT reset: PC=0xFFFFFFFE, SP=0xFFFFFFFC,
+DHCSR=0x02030003 (S_RESET_ST=1) -- IDENTICAL to the pin-NRST result. So the reset TYPE
+is not the discriminator; the soft-reset hypothesis was wrong.
+
+REFINED ROOT CAUSE (the key realization):
+- Our step-3 SYSRESETREQ runs stage1 FROM SRAM and arms the FPB (FP_CTRL EN=1). SRAM-boot
+  is ONLY allowed at RDP1, so at step 3 the chip genuinely IS RDP1.
+- Yet at step 5 (flash-boot, either reset type) the flash reset vector reads 0xFF.
+- At a CLEAN RDP1, flash-boot APPLICATION reads are allowed; at CLEAN RDP2, flash-boot is
+  forced and the app (salt-fw) also reads flash fine. EITHER clean state should give a
+  VALID vector. We get 0xFF in BOTH reset types => we are in NEITHER clean state.
+=> Our transient downgrade is a PARTIAL/"debug-only" RDP1: it opens SWD + SRAM-boot but the
+   FLASH read-protection latch is NOT cleared, so flash-boot reads stay masked (0xFF). Even
+   the legit salt-firmware won't flash-boot in this state (bare-flash test = same 0xFF).
+   Grand's method REQUIRES a FULL RDP1 where flash-boot reads work (slide step 7).
+
+WHY GRAND GETS A FULL RDP1 AND WE DON'T (the caps/injector tension, now precise):
+- Grand's step 3 is a POWER CYCLE + RE-GLITCH (fresh option-byte load glitched to a clean
+  RDP1 for that boot), with SRAM PERSISTING via decoupling caps (remanence). His injector
+  (MAX4619 mux / driven V_glitch, or EMFI ChipSHOUTER) doesn't fight those caps.
+- We have NO VCAP caps (needed for crowbar strength), so SRAM can't survive a power cycle,
+  so we substituted a SYSRESETREQ at step 3. That carries over land_rdp1's transient state,
+  which is only a partial (debug-only) downgrade -> flash stays masked at flash-boot.
+- Lennert (Grand's co-author) hit this SAME wall and floated an UNTRIED workaround: glitch
+  VCAP core-domain-only (brief) to reset the core without re-reading flash_optcr, keeping
+  SRAM. Explicitly "we'd have to get lucky" -- research-grade, not a known-good recipe.
+
+STATUS: FPB/flash-boot path is blocked by the caps-vs-crowbar tension + partial-downgrade
+quality. Our CW-Lite crowbar (no caps) can open SWD but not produce a flash-readable RDP1.
+Grand uses CW-Husky + mux/EMFI + caps. 
+WIN THIS SESSION (keep): the downgrade window is SOLVED on the VDD anchor (ext ~133100,
+200-400 shots, 5+ lands). Reusable for the proven glitch-2 bootloader dump, which needs none
+of the FPB/flash-boot machinery and already recovered PIN+seed (2026-11-03).
+
+## 2026-11-29 — MUX EXTERNAL-FEED RIG: back-feed root cause found; gating (EN) connection unresolved
+
+CONTEXT: pivoted from direct crowbar to the MAX4619 mux with an external ~1.19V
+feed on VCAP (VNORMAL/X1), CW glitch SMA -> mux select (A), X -> 10R -> VCAP.
+Goal: match mkesenheimer's "effective injection" (weak-fed node collapses hard).
+
+SCOPE-CONFIRMED (reliable):
+- Mux glitch WORKS: VCAP collapses to ~0V on command WITH the feed on.
+  Depth(repeat) sets dip: depth12 -> 0.54V, depth30 -> 0.02V, depth60 -> saturates ~0V.
+  VDD stays rock-steady (clean core-only dip) - unlike the LDO-refilled crowbar.
+- WITHOUT the feed (lead pulled), dip only reaches ~0.88V (10R + internal LDO
+  refill) -> too weak to downgrade (confirmed: run_mux_land, ~1700 shots, 0 lands).
+
+ROOT CAUSE of "mux rig won't downgrade" = BACK-FEED (scope-measured):
+- With the external feed holding VCAP at 1.16V, target_pwr=False leaves VDD
+  back-fed to ~0.93V (VCAP sustains VDD through the chip). No clean POR -> option
+  bytes/RDP latch never re-read -> NOTHING to glitch, at any offset/depth.
+  (scope_vdd_poweroff.py: VDD_off=0.93V with feed; -> VCAP=0 / VDD still ~0.9 when
+  feed lead pulled, i.e. VCAP clearing is the real requirement for a clean boot.)
+- So the mux rig NEEDS the feed CUT during the off-dwell (VCAP drops -> clean POR),
+  then restored for the glitch. mkesenheimer does exactly this: he triggers on
+  VCAP-RISE, i.e. his VCAP cycles (feed not held continuously). We mistakenly held
+  it continuously.
+
+GRAND/WOUTERS RECon-2026 SLIDES (read in full this session):
+- F2 downgrade is OFFSET-INDEPENDENT and "very early, before the ROM bootloader
+  starts". Probe location + VOLTAGE(depth) matter; offset does not.
+- Downgrade is SAFE: "never observed any corruption or wipe".
+- Two-glitch bootloader dump CONFIRMED as the endpoint: after RDP1, access the ST
+  bootloader serial, send Read Memory (0x11 0xEE), glitch the "Protection active?"
+  check. "Only have to glitch read memory a few times." The read-memory glitch is
+  the risky one ("risk of option byte corruption and/or wipe").
+- Their rig is EMFI (ChipSHOUTER), no VCAP feed -> no back-feed. Different injector,
+  same downgrade physics. Their target boards: BOOT0 via jumper (pull-down + jumper
+  to set '1') - matches our tio1-driven BOOT0.
+
+GATING ATTEMPT (UNRESOLVED - the blocker):
+- Plan: gate the feed via the MAX4619 EN pin. EN low=enabled (feed on, glitch),
+  EN high=disabled (feed cut -> VCAP drops -> clean POR). Control EN in the same
+  Python loop that cycles target_pwr.
+- EN works MANUALLY: hand-applied stiff 3.3V on EN -> VCAP dropped to ~0 (scope
+  saw -0.01V). So the MAX4619 EN DOES isolate VCAP with a stiff drive.
+- But NO automated driver has reliably moved EN:
+  * CW tio4 on EN: VCAP never swings; scope reads EN ~0V and tio4 ~0V both states;
+    CW tio_states readback = (0,0,0,0) even with tio1=True (confounded by
+    target_pwr off clamping lines + chronic breadboard/probe flakiness).
+  * Mux V+ moved from 5V -> Pico 3V3 (pin36) so 3.3V logic could meet EN threshold.
+  * Pico flashed with en_driver firmware (RP2040; GP15 in -> GP14 out mirror, LED
+    = EN state) via BOOTSEL + the built uf2 (/home/tdaly/en_driver/build/). GP14
+    drove high (LED on) but EN still measured ~0 -> GP14->EN jumper never confirmed
+    landing / possible stray EN->GND short.
+- NET: the EN-control CONNECTION on the breadboard is the unresolved blocker.
+  Measurements were chronically inconsistent all session (wrong pins, disconnected
+  probes, contradictory meter reads) -> could not pin down whether it's a stray
+  EN->GND wire, an open jumper, or tio4 drive. Suspected stray EN->GND left from
+  the original "EN->GND=enabled" wiring.
+
+RESUME PLAN (when fresh):
+1. Make the EN control a SOLDERED, single connection (tio4 OR Pico GP14) -> mux EN,
+   with NOTHING else on EN (no GND). Verify ONCE on the scope: EN swings 0<->3.3V
+   and VCAP follows 1.16<->0. Breadboard jumpers to the IC EN pin are too flaky.
+2. THEN: power-cycle downgrade with EN gated off during the off-dwell (clean POR).
+   Per Grand, sweep DEPTH (not offset); offset is ~early/independent. Oracle =
+   SWD-open (land_rdp1) or bootloader-UART.
+3. ALTERNATIVE (recommended "simplest most effective"): go full Pico Glitcher
+   (mkesenheimer's proven rig) - the Pico handles power sequencing, VCAP feed
+   cycling, mux glitch, and VCAP-rise trigger correctly, replacing the fragile
+   CW+breadboard+mux contraption.
+KNOWN-GOOD FALLBACK: the direct crowbar still downgrades (SWD opens ~ext 133000)
+   - partial (bootloader doesn't boot), but reliable for stage-1.
+
+## 2026-11-30 — JITTER MEASURED: nRST anchor is TIGHT (std ~0.9us), not jittery — overturns the "need a cap" conclusion
+
+CONTEXT (this session): replaced the missing CW-Lite SAD trigger with a hardware
+anchor = Siglent rear TRIG OUT -> CW tio3. Wiring: Siglent CH1->VCAP, CH2->nRST,
+TRIG OUT->tio3 (replaced the Pico GP13 anchor). Downgrade re-calibrated on this
+anchor and WORKS: Siglent triggers on VCAP@0.6V rising (feed CUT, POR), RDP1 lands
+at ext ~20226, 100% trigger rate (527/527), ~500 shots — integrated into
+fpb_jg_dump.land_rdp1 (USE_SIGLENT=1, sig_anchor/sig_arm). The re-glitch (feed HELD,
+SRAM must survive) has no VCAP edge to anchor on (held feed pins VCAP flat), so it
+was put on the nRST anchor (C2 rising @1.5V).
+
+OVERNIGHT (nRST exhaust, feed HELD, window ext 22000-36000 step50, REPEAT=11,
+MAXSHOTS=8000/blip, verified oracle with no-glitch control):
+  blip 3ms=5284 glitches, 5ms=5428, 1.5ms=5209, 10ms=5868 -> ~21,800 glitches,
+  ZERO re-downgrades. Interim (WRONG) conclusion: "nRST anchor too jittery -> need a
+  cap on VCAP." This was INFERRED, not measured.
+
+THE MEASUREMENT (jitter_measure.py): feed HELD, 5ms blips, Siglent armed SINGLE
+before the blip (exactly how sig_arm works), trigger nRST@1.5V rising = anchor t0.
+For 40 blips, captured C2(nRST) and measured the delay to higher nRST levels:
+  nRST 1.5->2.0V : mean 133.7us  std 0.8us  spread 3.5us (~348 ext)
+  nRST 1.5->2.3V : mean 247.5us  std 0.9us  spread 3.9us (~395 ext)   [~reset-release]
+  40/40 clean triggers.
+=> sub-microsecond std. The downgrade lands over a ~2us window, so the nRST anchor's
+jitter (~2us one-sided) is COMPARABLE to the VCAP anchor that lands in ~500 shots.
+The anchor is TIGHT. "Too jittery" was wrong.
+
+IMPLICATION: the overnight no-land was NOT jitter — it was the WINDOW. The hammer
+window 22000-36000 (= 220-360us after nRST@1.5V) was picked from a +287us VCAP
+"boot-current dip" that is itself within the VCAP noise floor (see VCAP-dip anchor:
+dead, triggers on noise). But the option-byte load happens DURING reset, BEFORE the
+chip executes and draws that current. Reset-release (nRST@2.3V) is at ~+247us; the
+real OBL is at/near or BEFORE reset-release, i.e. likely EARLIER than the hammered
+window. We hammered 21,800 shots just PAST the target.
+
+NEXT (and the correct method): LOCATE the re-glitch window by LANDING, via a WIDE
+nRST sweep (ext 0-120000, high shots) — exactly how the downgrade was located at
+20100. With a tight anchor, a wide sweep should land. If it lands, the re-glitch is
+solved in SOFTWARE and NO cap is needed. The cap decision was premature.
+
+ALSO ESTABLISHED this session:
+- Feed-held crowbar WORKS: dips VCAP to -0.24V (same as feed-cut). The feed is NOT too
+  stiff for the glitch. Re-glitch difficulty is purely the ANCHOR/window, not the glitch.
+- nRST PIN-reset does NOT reload option bytes (0-80000 pulse sweep, 0 RDP1); only a
+  POWER-ON reset reloads OBL. The re-glitch reboot must be a target_pwr blip, never an
+  nRST pulse. nRST is used only as the trigger anchor (it rides VDD up on the blip).
+- Siglent C<n>:TRLV must be channel-explicit AND read back (bare TRLV silent no-op);
+  sig_anchor now asserts the readback.
+- Scope follow-window: use xterm + -hold on a fixed live.log, NOT gnome-terminal (its
+  client exits, server owns the window, unverifiable/flaky). Never pkill -f with a
+  pattern that matches the running command (self-kills, exit 144).
+- LESSON (-> CLAUDE.md "scientific experiment" section): measure claims, don't infer;
+  locate windows by landing before hammering a narrow one.
+
+Artifacts: glitch-results/2026-11-30_OVERNIGHT_REPORT.md, 2026-11-30_overnight_summary.txt,
+2026-11-30_nrst_blip{3,5,1.5,10}.log, 2026-11-30_vcapdip.png; scripts jitter_measure.py,
+retune_reglitch.py, retune_por.py, vcapdip_bringup.py.
+
+## 2026-11-30 (cont) — REVIEW CORRECTION: overnight overclaimed; POR-under-feed-held is THE gating unknown; cap walks into the crowbar wall
+External review of the overnight run (verified against FINDINGS) corrected two
+overclaims in the entry above — treat THIS as the current reading:
+
+1. "DEFINITIVELY NEGATIVE" is scoped down to: *nothing lands at ext 22000-36000
+   (220-360us after nRST@1.5V) on a 66%-firing anchor.* NOT a method-level verdict.
+   - The hammer window's +287us provenance was the boot-current dip — which
+     Experiment 1 showed is within the VCAP noise floor. So the window was anchored to
+     a signal the same session discredited.
+   - Trigger rate was only ~66-73% (5284/5428/5209/5868 fired of 8000 attempted each;
+     logs full of "Timeout in OpenADC capture, no trigger seen"). Report attempted-vs-
+     fired, not just "glitches fired." The 1/3 miss is itself evidence the nRST pin
+     behaves erratically through the brown-out. (Note: jitter_measure got 40/40 clean
+     under slower per-shot pacing, so the jitter number is for the shots that DO fire;
+     it does not capture the hammer's miss behavior.)
+
+2. **GATING UNKNOWN (verify before any more re-glitch work): does the feed-held blip
+   actually POR the chip and re-read option bytes?** The verified oracle's guard never
+   fired all night because no provisional RDP1 ever appeared — so 0 lands is equally
+   consistent with "no reboot, no anchor/window would ever work." With feed HELD, VDD
+   sags only to ~0.9V (back-feed); whether that asserts POR is UNTESTED (see line ~72).
+   The crowbar dips VCAP to -0.24V feed-held, so the injector is NOT the problem — which
+   makes "anchor never aligned with a real reboot" the leading hypothesis, ahead of
+   "window missed by a little."
+
+3. "ADD A CAP" contradicts FINDINGS 11-28 (lines 3059/3146/604): the VCAP caps were
+   PULLED because they DAMP the crowbar ("crowbar glitch1 needs caps OFF"). A permanent
+   cap breaks stage-1. Grand gets away with caps because his injector (EMFI/~1ohm mux/
+   shaped pulse) doesn't fight them; our LP crowbar does. The ORIGINAL Grand-faithful
+   design already handles this: cap jumpered for the BLIP PHASE ONLY (the CAPS_ON bench
+   pause scaffolding in fpb_jg_dump.py) — stage 1 keeps its bare-node crowbar.
+
+NEXT (two ~5-min scope captures BEFORE any sweep or hardware commitment):
+  A. POR verification: CH on nRST + CH on VDD, single feed-held blip. Chip-driven reset
+     pulse (strong low, strong release) vs a weak RC wiggle = does the chip reboot? This
+     is the single gating test for the whole re-glitch path.
+  B. Crowbar-with-cap: jumper a datasheet cap, fire the crowbar, read the VCAP dip floor.
+     If it collapses to tens of mV, the cap plan needs a DIFFERENT stage-4 injector
+     (mux-as-injector = mkesenheimer topology, tolerates caps; mux's old 7000-shot
+     failure was the ANCHOR, now solved, not the injector) — not just a cap.
+Then: cap size + Siglent trigger level are CO-DESIGNED (valley above SRAM-retention,
+level above the valley; don't force valley <0.6V); expect ext ~20226 to SHIFT (cap
+recovery != LDO soft-start it was measured on) — re-sweep a band.
+-> the two entries above (jitter / overnight) are SUPERSEDED on their conclusions by this.
+
+## 2026-11-30 (cont) — GATING UNKNOWN RESOLVED: feed-held blip DOES reboot (OBL reloads); re-glitch is a WINDOW problem
+Ran the ground-truth test (por_reload_test.py): downgrade to RDP1 (feed CUT, VCAP anchor,
+landed ext 20219), then feed HELD + 3 NO-GLITCH power blips, reconnect SWD, read RDP.
+RESULT: SWD did NOT reconnect -> reverted to RDP2 -> the feed-held blip DID reload the OBL.
+CONFIRMED alive (not bricked): a clean feed-cut re-downgrade immediately re-landed RDP1
+(ext 20219). So the chip genuinely reboots under the feed-held blip.
+
+POR-capture (capture_por.py, nRST+VCAP, single feed-held blip): nRST slams to 0V with a
+SHARP release (clean strong reset edge, not a weak RC wiggle); VCAP held ~1.1-1.28V by the
+feed the whole time. So the I/O rail cycles AND the core-OBL reloads despite the held VCAP.
+
+=> The overnight no-land was NOT "no reboot" and NOT jitter (anchor std ~0.9us). It is a
+WINDOW problem: the OBL lives OUTSIDE the overnight's 22000-36000 (220-360us). Since
+reset-release (nRST@2.3V) is at +247us and the overnight already covered 24700-28700 and
+found nothing, the OBL is most likely BELOW 22000 (closer to / just after reset-release,
+or before it if the chip's NRST threshold is <2.3V). Secondary hypothesis (reviewer):
+feed snaps VCAP back fast after the ~110ns crowbar -> dip too brief -> try higher REPEAT.
+NO CAP NEEDED unless a proper locate (+ REPEAT sweep) fails. The 11-28 caps-vs-crowbar wall
+stands; the cap is blip-phase-only if ever.
+NEXT: locate sweep on the untested lower window (~10000-24000), feed HELD, nRST@1.5V anchor,
+verified oracle; then REPEAT sweep if empty.
+-> supersedes the 'need a cap' reading of the earlier overnight entries.
+-> Title QUALIFIED by the review entry "DOC REVIEW of PROJECT.md" (2026-11-30): "WINDOW problem" was a
+   conclusion by ELIMINATION (jitter + no-reboot ruled out), not a landing. The 13000-24000 locate in
+   the next entry came back null; the cause is UNPROVEN.
+
+## 2026-11-30 (cont) — re-glitch locate: 13000-36000 covered at REPEAT=11, 0 lands -> crowbar-recovery (REPEAT) now the lead hypothesis
+Locate sweep (feed HELD, nRST@1.5V anchor, verified oracle) window 13000-24000 x7000: no
+re-downgrade (trig~4913). Combined with the overnight (22000-36000, ~21,800): 13000-36000
+covered feed-held at REPEAT=11, ~27k glitches, ZERO re-downgrades, with a measured-TIGHT
+anchor (std 0.9us). A broad window + tight anchor + nothing shifts weight from "wrong window"
+to the reviewer's **crowbar-recovery hypothesis**: feed CUT the dip persists (LDO recovers
+slowly) so OBL browns out; feed HELD the low-Z Korad feed snaps VCAP back after the ~110ns
+(REPEAT=11) crowbar, so the dip is too brief to corrupt OBL AT ANY ext. Test: higher REPEAT
+(longer crowbar). NEXT: REPEAT=30 at 20000-30000 (around reset-release ~24750 / boot ~28700);
+then REPEAT 60, then the untested lower window (2000-13000) if REPEAT doesn't help.
+
+## 2026-11-30 (cont) — DOC REVIEW of PROJECT.md: "WINDOW problem" was an overclaim; working chain is UNGUARDED; scope-on-node rule vs rig; doc drift FIXED
+Read-only review of PROJECT.md against the code, wiring-current.md, this file and the memory notes
+(the REPEAT=30 sweep was running throughout; the review session touched no rig hardware). Every
+claim is labelled MEASURED / CODE-DERIVED / UNTESTED. The locate entry above already moved the lead
+hypothesis off "wrong window"; this entry fixes the places that still state it as fact.
+
+1. OVERCLAIM. "The re-glitch is a WINDOW problem" (title of 'GATING UNKNOWN RESOLVED', the CURRENT
+   STATE block, PROJECT.md) was a conclusion by ELIMINATION. MEASURED: jitter std ~0.9us; the
+   feed-held blip reloads the OBL; REPEAT=11 null across 13000-36000 (~27k fired). NOT measured:
+   where the fault is. The jitter figure also covers only the blips that trigger: ~30% never fire
+   the anchor at all (4913/7000 locate-low; 2984/4200 in the REPEAT=30 run at 10:29) and the
+   missed ones are uncharacterised. FIXED: CURRENT STATE, a title pointer on 'GATING UNKNOWN
+   RESOLVED', and PROJECT.md now read "ruled out by measurement: jitter, no-reboot; cause UNPROVEN".
+2. THE WORKING CHAIN HAS NO PRACTICE GUARD (MEASURED: grep). G_PRACTICE_BOARD is enforced only via
+   _practice_guard.py (wipe_chip, set_rdp0/1/2, plant_storage, erase_storage, validate_auto_bss);
+   G1_ALLOW_FW_BOOT only in glitch1_rdp2_to_rdp1.py / glitch1_vcap_frame.py. None of fpb_jg_dump,
+   retune_reglitch, retune_por, test_downgrade, por_reload_test, uart_oracle_downgrade, capture_por,
+   jitter_measure checks either, and no script compares the chip's UID to known-answer.json.
+   CODE-DERIVED (not bench-checked): fpb_jg_dump.py step 5 calls boot0(high=False) (Pico GP12 ->
+   BOOT0 LOW = flash boot) and then 'restores' BOOT0 with scope.io.tio1=True (lines 341, 357). tio1
+   is disconnected on this rig (wiring-current.md), so BOOT0 stays LOW after any run that reaches
+   step 5. Harmless on the practice board; on a real device a firmware boot is the seed-wipe path.
+   retune_reglitch.py never sets BOOT0 (it inherits the previous script's value). OPEN: change the
+   two tio1 'restore' lines to boot0(high=True) - NOT done here (the bench session owns the file).
+3. SCOPE-ON-NODE RULE vs RIG (doc contradiction; physical effect UNTESTED). Rule (CLAUDE.md,
+   PLAN_two_driver_mux.md section 0, README): no probe on the glitch node during firing, it damps
+   the crowbar. Rig: Siglent CH1 sits on VCAP = the crowbar node, as the downgrade trigger tap.
+   The downgrade is PROVEN to land with CH1 attached (ext 20100 / 20219 / ~20226). Every re-glitch
+   null so far was fired with CH1 on VCAP as wired (nobody reports moving it), so "probe load
+   shortens the feed-held dip" is an UNTESTED alternative to the crowbar-recovery hypothesis (same
+   mechanism class: dip depth x duration). Cheap test, since the re-glitch anchor is CH2/nRST and
+   needs no probe on VCAP: one REPEAT=11 pass over 20000-30000 with CH1 lifted. FIXED: the rule
+   now carries the CH1 carve-out (CLAUDE.md, PROJECT.md, wiring-current.md).
+4. LIVE WINDOW (MEASURED). live.log was static at 58087 B from 10:03:19 while the REPEAT=30 run
+   logged 900/6000: the on-screen window was blind for the whole locate-low run and the start of
+   REPEAT=30. CLAUDE.md's check `pgrep -af 'tail .*-f' | grep <logdir>` was run as written: 2 hits,
+   BOTH its own shell/wrapper, 0 of the 15 real tails (they use -F). FIXED: one PID-bound mirror
+   attached 10:14:24 (verified flowing 10:15:30); 13 stale follow-tails killed by explicit PID
+   after a per-PID cmdline check (8 idle log mirrors = 28 processes, 5 orphans reparented to
+   systemd) - the live xterm, its tail, the bench session's run watcher and the new mirror were
+   untouched; CLAUDE.md CAMPAIGN RUNS now specifies one xterm on live.log + one mirror per live run.
+5. STALE / DANGLING POINTERS (MEASURED). scope-trlv-bug.md never existed (a [[wikilink]] inside
+   review-before-run.md); siglent-trigout-anchor.md still said "POR under feed-held UNTESTED" and
+   ext ~20100 only; mux-gating-resume.md was the 11-28/29 pause state; CLAUDE.md still said
+   BOOT0 = CW TIO1, named the per-byte driver as "the campaign driver", and pointed at
+   README_FLASH_DUMP.md without its docs/archive/kesenheimer- prefix; the root README names four
+   scripts that are not at the repo root; rig.md still headed its old tio map AUTHORITATIVE.
+   FIXED in: PROJECT.md (blocker, reading order, living docs, working + parked files, lesson files,
+   safety), CLAUDE.md, wiring-current.md (re-glitch status line), both READMEs, rig.md, and the
+   three memory notes + their index. STILL OPEN: nothing of the current method is committed (last
+   commit 2026-11-16; PROJECT.md, wiring-current.md, the plan docs and 41 scripts are untracked).
+   Correction to the review as first reported to the user: it claimed this file lacked the locate
+   result - wrong; the entry above was appended at 10:03:19, before the review was sent.
+Addendum 10:40: the REPEAT=30 run that was in progress during the review finished NULL - window
+20000-30000, 6000 shots, 4260 fired, no re-downgrade (glitch-results/2026-11-30_reglitch_repeat30.log).
+Noted here only so the CURRENT STATE lines are traceable to a log; interpretation and next steps
+belong to the bench session's own entry for that run.
+
+## 2026-11-30 (cont) — REPEAT=30 at 20000-30000 also 0 lands; pivoting from sweeps to a decisive crowbar-WIDTH measurement
+REPEAT=30, window 20000-30000, feed HELD, nRST anchor, verified oracle: no re-downgrade
+(trig~4260). Tally feed-held, all empty: 13000-36000@R11 (~27k) + 20000-30000@R30 (~4.3k)
+= ~32k glitches, 0 re-downgrades. Downgrade works feed-CUT; reboot confirmed; anchor tight;
+crowbar dips VCAP to -0.24V. Stopping blind sweeps. DECISIVE MEASUREMENT: the crowbar's
+low-VCAP DURATION feed-held at REPEAT 11/30/60 (crowbar_width.py). If width grows with REPEAT
+-> longer crowbar viable (sweep R60+). If width stays tiny regardless -> the low-Z Korad feed
+snaps VCAP back at any REPEAT -> fix is to make VCAP droop (lower the programmable Korad feed,
+or a blip-phase cap), NOT more REPEAT.
+
+## 2026-11-30 (cont, bench session) — closed review item #2 (BOOT0 restore); probe-load (#3) is the next test
+- DONE: fpb_jg_dump.py lines 327/341/357 `scope.io.tio1=True` ('restore BOOT0 high' — but tio1 is
+  disconnected, so BOOT0 was left LOW = flash-boot/seed-wipe path on a real device) → `boot0(high=True)`
+  (Pico GP12). Syntax OK. Remaining tio1=True at 227/243/294 are harmless no-ops (BOOT0 held high by
+  the `boot0(high=True)` near the start). Review item #2 (fw-boot) closed for this file; the BROADER
+  guard gap (no script checks G_PRACTICE_BOARD / compares UID to known-answer.json) is still OPEN —
+  add before ANY real-device run.
+- NEXT EXPERIMENT = review item #3, the PROBE-LOAD test (supersedes the crowbar-width idea, which the
+  probe load would confound): CH1 sits on VCAP (the crowbar node) for every re-glitch null; the
+  re-glitch anchor is CH2/nRST and needs no CH1. LIFT CH1 off VCAP, re-run re-glitch REPEAT=11 over
+  20000-30000. Land => probe load was damping the feed-held dip. No cause declared until it lands.
+-> NEXT-STEP SUPERSEDED (11:30, bench handed to the review session): the EARLY-ANCHOR test runs first.
+   Measured below: nRST@1.5V sits ~33us BEHIND the option-byte load, so 20000-30000 from that anchor
+   cannot reach it whatever the probe load does. Probe-load test stays open, on the early anchor.
+
+## 2026-11-30 (cont, review session on the bench from ~11:00) — ROOT-CAUSE CANDIDATE: the nRST@1.5V anchor sits BEHIND the option-byte load; an early anchor LANDS the downgrade (ext 13821)
+Before any more sweeping, measured the boot frame instead of guessing another window.
+
+1. MEASURED (bootframe_por.py: feed CUT, real power cycle, NO glitch; 6/6 triggers, std <= 0.5us;
+   DAT2 decode cross-checked against the screenshot pixels, agree within ~2us):
+     VCAP snaps 0 -> 1.18V at t=0  (Siglent C1 rising @0.6V = the downgrade anchor)
+     nRST released at +4us; nRST reaches 0.2 / 0.5 / 1.0 / 1.5V at +18 / +59 / +133 / +235us
+   The downgrade lands at t=0 + 201.0..202.3us. => In the power-on boot the option-byte load (OBL)
+   happens ~33us BEFORE nRST reaches 1.5V. From that anchor it sits at ext ~ -3800: unreachable with
+   ext_offset >= 0. (Agrees with chip-t3, 2026-10-31: NRST 1.6V at +237us after VCAP rise.)
+2. MEASURED (reglitch_early.py MODE=por = POSITIVE CONTROL): the downgrade re-run from an EARLIER
+   anchor, nRST@0.5V rising, feed CUT, REPEAT 11, ext 13000..15600 step 1:
+   *** RDP1 LANDED at ext 13821 (shot 822, first pass) *** - the early anchor reaches the OBL.
+   Why 13821 and not the naive 14300: the scope triggers 5.4us AFTER nRST crosses the level
+   (hysteresis on the slow ramp; trig_miss_diag.py, std 0.3us over 60 cycles).
+3. INFERRED - under test now: if the feed-held reboot orders things the same way (OBL ~200us after
+   reset release), every feed-held re-glitch shot so far (~32k: 13000-36000@R11 + 20000-30000@R30,
+   all from nRST@1.5V) fired >= ~163us AFTER its target, and REPEAT / probe load were untestable
+   there. Test = reglitch_early.py MODE=blip, nRST@0.5V, ext 11800..15800 step 10, REPEAT 11
+   (run C1, max 4000). Result: INCONCLUSIVE - see "run C1 INCONCLUSIVE" below.
+4. MEASURED (trig_miss_diag.py, scope only, no glitch): with the scope armed while nRST is HIGH (the
+   order every nRST-anchored run uses), the SCOPE triggered 60/60 power cycles with a consistent
+   trigger point. So the "Timeout, no trigger seen" on ~1/3 of nRST-anchored shots (548/822 in the
+   control; 66-73% trigger rate in every re-glitch log) is NOT the scope failing to trigger and NOT
+   a missed reboot - the loss is between TRIG OUT and the CW. Not yet located; run C1 logs
+   scope-state vs CW-state per shot. The VCAP-anchored downgrade (land_rdp1) loses none.
+   Caveat: both diagnostic runs used ARMFIRST=1 (the setting was not passed); ARMFIRST=0 untested.
+5. MEASURED: the 1.19V feed is live. Target OFF + feed HELD -> VCAP 1.16V; feed CUT -> -0.02V.
+   Gotcha: C1:WF? with the scope in TRMD STOP returns the frozen previous record - set TRMD AUTO
+   before reading a live level.
+Scripts: bootframe_por.py, reglitch_early.py, trig_miss_diag.py. Logs: glitch-results/
+2026-11-30_bootframe_por.{log,png}, 2026-11-30_early_por_ctrl.log, 2026-11-30_trig_miss_diag.log.
+
+## 2026-11-30 — Pico fw: BOOT1 driven on GP13 (`en_driver`)
+RIG CHANGE (firmware). Repurposed Pico GP13 (phys pin 17) from the old feed-restore TRIG
+(long dead — the glitch anchor moved to the Siglent rear TRIG OUT → tio3, so GP13→tio3 was
+already disconnected) to a **BOOT1 (PB2 / pad 28) drive line**, so BOOT1 can be held in
+firmware like BOOT0 is on GP12 instead of living on the board jumper.
+
+`en_driver/main.c` changes:
+- GP13: `TRIG_PIN` → `BOOT1_PIN`, inited as OUT, boots LOW (matches the jumper's current LOW).
+- `set_en()` no longer writes GP13 (it drove TRIG there every EN toggle — would have fought BOOT1).
+- New USB-serial cmds: `J` = BOOT1 high (`B1=1`), `K` = BOOT1 low (`B1=0`). `?` status now
+  appends `B1=<0|1>`. Protocol otherwise unchanged (a/m/1/0/H/L/p/B/?).
+- Built (PICO_SDK_PATH=/home/tdaly/rp2040/pico-sdk) + flashed via BOOTSEL UF2 copy.
+
+VERIFIED over /dev/ttyACM1 (VID 2e8a): `m`→MODE=MAN; `?`→`...B0=0 B1=0`; `J`→`B1=1`,
+`?` confirms B1=1; `K`→`B1=0`, `?` confirms B1=0. GP13 now a controllable BOOT1 output.
+
+OPEN / NOT DONE: the **physical** GP13→pad 28 wire is NOT moved yet — BOOT1 is still on the
+board jumper (LOW). Firmware is ready; move the wire off the jumper to GP13 before relying on
+`J`/`K` to actually change the chip's BOOT1. Host helper to drive it (mirror of `boot0()` in
+fpb_jg_dump.py) not added yet.
+
+## 2026-11-30 — BOOT1 measurement attempt: chip is at RDP2 (SWD route blocked)
+QUESTION: is BOOT1/PB2 actually LOW on this board (wiring-current.md "jumped LOW") or
+floating HIGH (the state during the 2026-11-15 SRAM boot)? Decided to MEASURE, not trust.
+
+MEASURED (not inferred):
+- Chip RDP level NOW = **RDP2**. `swd.stlink.Stlink()` IDCODE read fails; `st-info --probe`
+  = "Failed to enter SWD mode", chipid 0x000, flash 0, sram 0 (the RDP2 signature).
+- Target is ALIVE and powered (rules out "unpowered/unseated" as the cause of the dead DP):
+  Siglent C1 VCAP MEAN = **1.18 V**, C2 NRST MEAN = **3.28 V** (released) while CW target_pwr on.
+- ST-Link V2 enumerates fine on USB (0483:3748) — so the dead DP is RDP2, not a probe fault.
+
+CONSEQUENCES:
+- The prior session's reported "re-downgrade LANDED ext=15650" did **NOT** leave the chip at
+  RDP1 — it is back at RDP2 now. (Consistent with its own caveat that the land was questionable:
+  Pico dropped mid-run, scope/CW disagreed per-shot.)
+- BOOT1/PB2 is **NOT readable over SWD at RDP2** (DP fused off). So the jumper-low vs floating-high
+  question cannot be answered through the debug port while at RDP2. "BOOT1/PB2 inert at RDP2"
+  (earlier FINDINGS) is about boot-MODE sampling; the pad's DC level is a separate electrical fact
+  the DP still can't reach here.
+
+TWO WAYS TO ACTUALLY MEASURE BOOT1 (open):
+  (a) Physical: multimeter/scope DC on pad 28 -> GND. Definitive, needs hands (or a scope probe
+      moved to pad 28, costing an anchor channel). ~30 s.
+  (b) In-situ during a land: read GPIOB_IDR bit2 while the DP is open at RDP1. NOW WIRED IN:
+      `fpb_jg_dump.read_boot1()` is called right after `land_rdp1()`. Next successful downgrade
+      logs the real BOOT1 level in the attack context, no extra hand moves. PREFERRED.
+
+INFERRED (NOT yet measured — flagged per the scientific-experiment rule):
+- With the jumper forcing BOOT1 LOW, the main chain's SRAM-boot stages (3/4, BOOT0 high) would
+  select the SYSTEM BOOTLOADER (BOOT0 high + BOOT1 low), not SRAM boot -> chain regression. The
+  2026-11-29 chain runs succeeded with BOOT0 high + BOOT1 floating HIGH (pre-jumper). This predicts
+  the jumper broke stage 4; UNPROVEN until measured. Fix path: move pad 28 off the jumper onto
+  Pico GP13 and drive BOOT1 HIGH (`J`) at the SRAM-boot stages.
+
+TOOLING ADDED (fpb_jg_dump.py):
+- `boot1(high)` — Pico GP13 BOOT1 control (sends `J`/`K`), mirror of `boot0()`.
+- `read_boot1()` — in-situ PB2 readback over the open DP; called after land_rdp1().
+
+## 2026-11-30 — UART-oracle downgrade: lands SWD (3x) but ZERO UART ACK
+FIRST real run of `uart_oracle_downgrade.py` (prior sessions never logged one). Goal: prove the
+downgrade glitch can yield the ROM system-bootloader UART, not just SWD. Enabled by the new
+hardware: BOOT1 jumper removed, pad 28 = Pico GP13, so we can force BOOT0-high + BOOT1-LOW
+(= ROM bootloader) deterministically. Added `J.boot1(high=False)` to the script (it never set
+BOOT1 before). Window ext 19700-20500, REPEAT 11, w40/off-45, VCAP@0.6V Siglent anchor, 2000 shots.
+
+RESULT (measured):
+- trig = 2000/2000 (100% anchor), **SWD lands = 3**, **UART ACKs = 0**.
+- Lands at ext = 20126 (#427), 20105 (#1207), 20490 (#1592). Two cluster at the proven ~20100-20126;
+  one outlier at 20490.
+- PROVEN: the downgrade still lands RDP1 under BOOT0-high + BOOT1-LOW (GP13). BOOT1-low did not
+  break the downgrade itself.
+
+UART ORACLE DID NOT FIRE. Cause NOT proven. Candidate causes, ranked (do not state as conclusion):
+ 1. Boot-ROM ORDERING (the interesting one): the glitch corrupts the RDP latch (SWD opens by the
+    time we attach) but the boot ROM may have ALREADY branched to flash, so the UART bootloader was
+    never entered on that boot. The SWD-land window and the bootloader-ENTRY window may differ ->
+    UART likely needs its OWN located window, not the SWD-land window reused (CLAUDE.md: land before
+    you hammer).
+ 2. UART RX leg unverified NOW: `wiring-current.md` line 27 documents only the one-way payload greet
+    (chip TX -> FTDI RX). The bidirectional handshake (FTDI TX -> chip RX/PA10) is PROVEN to have
+    worked historically (FINDINGS 2107/2690/2702, when the chip was persistently RDP1), but whether
+    that leg survived the 2026-11-30 Siglent rewire is NOT documented. If FTDI TX->PA10 is open now,
+    0x7F never reaches the chip and ACK is impossible regardless of glitch. CHECK THIS FIRST.
+ 3. Tiny sample: only ~3 landed boots = only ~3 real UART opportunities (at RDP2 the bootloader is
+    disabled, so non-landed shots can't ACK by definition). Absence of ACK over 3 tries is weak.
+NOT the suspect: 0x7F timing. The STM32 bootloader autobaud has no timeout; the ~15ms post-capture
+  0x7F is plenty late if the bootloader is actually running.
+
+NEXT:
+ - (gating) Confirm FTDI TX -> chip RX (PA10) is physically connected in the current rig; update
+   wiring-current.md line 27 to state the bidirectional UART explicitly either way.
+ - Narrow the window to ext ~20090-20140 to raise land rate -> many more UART opportunities per run.
+ - Treat UART entry as its own locate: sweep for a UART ACK rather than reuse the SWD window.
+ - SWD/SRAM-payload path (fpb_jg_dump) remains the proven-further route if UART entry proves hard.
+Script change logged: uart_oracle_downgrade.py now sets BOOT1 low, cleans dead tio1 BOOT0, sends
+Get(0x00,0xFF) on ACK to confirm a real bootloader, sharper end-diagnostics.
+-> 13:20: candidate cause 2 (UART RX leg open) RULED OUT - the owner verified FTDI TX -> PA10 is
+   connected; see "bench checks DONE" below.
+
+## 2026-11-30 (cont, review session) — run C1 INCONCLUSIVE: the ext 15650 land happened with the Pico in BOOTSEL (EN/BOOT0 floating)
+Run C1 = reglitch_early.py MODE=blip LVL=0.5 EMIN=11800 EMAX=15800 STEP=10 MAXSHOTS=4000, REPEAT 11,
+5ms blips, feed HELD, BOOT0=1 (Pico GP12), BOOT1=0 (board jumper at the time), CW capture timeout
+0.15s; anchor Siglent CH2 nRST rising @0.5V -> TRIG OUT -> tio3. Log:
+glitch-results/2026-11-30_early_blip_c1.log. 11:35 -> 11:50:26.
+MEASURED:
+- Kernel log: the Pico entered BOOTSEL ("Product: RP2 Boot") at 11:48:53 - between the 2400-shot
+  report (11:48:21) and the 2500-shot report (11:48:56).
+- Shots 1..~2490 with the Pico alive: 0 lands; ~1400 triggers fired over ~6.2 passes of 401 ext
+  values; CW trigger rate ~58% (1365/2400).
+- From about the 2600-shot report the trigger pattern changed at the same moment: hit rate
+  ~85-90% (was ~58%) and the per-shot scope-state pattern changed with it.
+- "[++] RE-DOWNGRADE LANDED ext=15650 (156.5us after nRST@0.5V) trig=1649 (verified: no-glitch blip
+  reverts to RDP2)" at ~11:50:20, ~80s after the Pico reset; then "[!] cleanup: error (5, 'Input/output
+  error')" - the feed-cut command could no longer reach the Pico.
+INFERRED:
+- In BOOTSEL the Pico's GPIOs are high-impedance, so the mux EN (feed) and BOOT0 of the landing shot
+  were UNDEFINED. The land is a real, control-verified transient RDP1, but it is NOT evidence that
+  the feed-HELD re-glitch works.
+- The first part's null is weak. If the feed-held window matched the power-on frame (~13800-13820 on
+  this anchor), step 10 gives ~13 in-window points per pass -> ~80 in-window triggers in 6.2 passes;
+  at the power-on frame's in-window land rate (~1% per in-window shot: 3 lands in 2.5 step-1 passes,
+  uart_oracle) the expected count is ~0.8 -> roughly a 45% chance of zero lands.
+VERDICT: C1 proves nothing either way. Rerun = step 1 over 13750-13870 and 15550-15750 with the Pico
+status line polled every 100 shots (guard now built into reglitch_early.py).
+MEASURED (trigger loss; C1's per-shot instrumentation, all 27 report blocks): on every CW miss the
+scope reports STOP (scope-no-trig = 0 everywhere); on CW hits it reports SINGLE because the status
+is read ~5-10ms after the trigger, before it updates. Hits and misses alternate in long runs. Shot
+duration ~0.26s after a hit, ~0.41s after a miss.
+INFERRED: fits a refractory period after each Siglent trigger (~0.3-0.5s) before a re-arm is
+effective. Supporting: the 0.75s-cadence diagnostic got 60/60 scope triggers; land_rdp1 (>=0.5s
+between triggers) loses none. Not confirmed by a dedicated test. Throughput impact is small (~1.8
+glitched shots/s now vs ~2.0 if every shot fired) -> left alone.
+RIG GOTCHA (new): never put the Pico into BOOTSEL or reset it while a run is live - EN and BOOT0
+float and the run's conditions become undefined.
+
+## 2026-11-30 (cont, review session) — bench checks DONE (owner-verified); six-step plan adopted
+OWNER-VERIFIED on the bench ~13:20 (by hand, not by an agent; method not recorded here):
+- Pico GP13 (phys pin 17) drives BOOT1 / PB2 pad 28 (board jumper removed).
+- FTDI TX -> chip RX (PA10) is connected: the UART is bidirectional in the current rig. This rules
+  out candidate cause 2 of the 'UART-oracle downgrade' entry.
+PLAN = storage-sim/PLAN_to_first_dump.md, one step at a time, owner's go at each gate:
+0 housekeeping (these entries + commit) | 1 bench checks DONE | 2 baseline downgrade + BOOT1 truth
+table (RDP1: BOOT1 low -> bootloader ACK, BOOT1 high -> SRAM boot; RDP2: no ACK either way) |
+3 feed-held re-glitch on nRST@0.5V, step-1 bands 13750-13870 + 15550-15750, Pico-state guard |
+4 full chain on the practice chip (stage 4 on the early anchor) until a dump decrypts to
+known-answer.json | 5 three clean runs + practice-board guard + commit | 6 real device, separate
+go/no-go.

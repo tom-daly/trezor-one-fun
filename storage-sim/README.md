@@ -1,5 +1,12 @@
 # Storage simulation — Trezor v4 on the F205 socket rig
 
+> ⚠️ **HISTORICAL (2026-10-30) — not the current method or rig.** The attack below (per-byte
+> UART-crowbar Read Memory on an already-RDP1 chip) is proven, but it is now the **fallback**,
+> and its wiring and parameters (TIO3 = UART-tap trigger, 166 MHz clkgen, us 180–186) are not
+> the current rig. Current method and rig: **`../PROJECT.md`** → `wiring-current.md` →
+> `FINDINGS.md` "CURRENT STATE OF KNOWLEDGE". The storage-format, decrypt and rehearsal-tool
+> material below is still good.
+
 Synthetic Trezor-legacy storage with a **known seed and PIN**, flashed to the
 clean F205 at `0x08008000` — a fully verifiable rehearsal target for the
 dump → offline-decrypt pipeline before the locked device's real dump.
