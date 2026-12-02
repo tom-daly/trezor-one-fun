@@ -20,8 +20,8 @@ load IS reachable from this anchor (it sits at ~ext -3800 from nRST@1.5V). The s
 fires ~5.4us after nRST crosses the level (hysteresis on the slow ramp).
 
 Env: MODE(blip) LVL(0.5) EMIN(0) EMAX(30000) STEP(50) REPEAT(11) SHOTS(1) MAXSHOTS(0 = one pass)
-     BLIP_MS(5) OFFMS(200) HAMAFTER(0 = stop at first land; >0 = after a blip-mode land, hammer the
-     landed ext for that many more shots and report the land rate)
+     BLIP_MS(5) OFFMS(200) LANDS(1 = stop at the first land; >1 = keep sweeping, collect N lands)
+     HAMAFTER(0 = no hammer; >0 = after the sweep, hammer the last landed ext for that many shots)
 GUARD (added after run C1, whose land happened while the Pico sat in BOOTSEL): the Pico's status
 line is checked at start and every 100 shots; MODE/EN/BOOT0/BOOT1 not as configured -> abort.
 Run: /home/tdaly/.cwvenv/bin/python reglitch_early.py
@@ -42,6 +42,7 @@ STEP=int(os.environ.get('STEP',50)); REPEAT=int(os.environ.get('REPEAT',11))
 SHOTS=int(os.environ.get('SHOTS',1)); MAXSHOTS=int(os.environ.get('MAXSHOTS','0'))
 BLIP=float(os.environ.get('BLIP_MS','5'))/1000.; OFFMS=int(os.environ.get('OFFMS',200))
 HAMAFTER=int(os.environ.get('HAMAFTER','0'))
+LANDS=int(os.environ.get('LANDS','1'))            # keep sweeping after each land until LANDS lands
 POR=(MODE=='por')
 PRED={0.2:18400,0.5:14300,1.0:6900,1.5:-3300}          # power-on-frame estimate, ext @100MHz
 
@@ -81,10 +82,12 @@ def main():
         return ack, all(w in ack for w in pico_want)
     ack,ok=pico_status()
     print(f'[.] pico status: {ack}   (run requires {" ".join(pico_want)})',flush=True)
+    print('[.] NOTE (measured 2026-11-30 13:36, bootmode_probe.py): GP13 does not reach the chip -> '
+          'BOOT1 floats HIGH at the chip whatever B1 says. Re-check after the BOOT1 wire is fixed.',flush=True)
     if not ok: raise SystemExit(f'[!] Pico not in the required state ({ack}) - abort before firing')
     exts=list(range(EMIN,EMAX+1,STEP))
     if not exts: raise SystemExit('empty ext list')
-    state={'ntrig':0,'pat':'','sc':'','dt':[],'ext':None}; landed=False
+    state={'ntrig':0,'pat':'','sc':'','dt':[],'ext':None,'lands':[]}; landed=False
     print(f'[.] MODE={MODE} feed={"CUT (power cycle %dms)"%(OFFMS) if POR else "HELD (blip %.1fms)"%(BLIP*1000)}'
           f'  window {EMIN}..{EMAX} step {STEP} ({len(exts)} pts)  REPEAT={REPEAT}'
           f'  {"MAXSHOTS=%d (cycles)"%(MAXSHOTS) if MAXSHOTS>0 else "%d shots/ext"%(SHOTS)}'
@@ -135,7 +138,10 @@ def main():
     try:
         if MAXSHOTS>0:
             for shot in range(1,MAXSHOTS+1):
-                if shoot(exts[(shot-1)%len(exts)]): landed=True; break
+                if shoot(exts[(shot-1)%len(exts)]):
+                    landed=True; state['lands'].append((shot,state['ext']))
+                    print(f'[+] LAND #{len(state["lands"])}: shot {shot}  ext {state["ext"]}  (cumulative triggers {state["ntrig"]})',flush=True)
+                    if len(state['lands'])>=LANDS: break
                 if shot%100==0: report(shot)
         else:
             n=0
@@ -148,7 +154,11 @@ def main():
         if not landed:
             print(f'[=] no {"RDP1 land" if POR else "re-downgrade"} across {EMIN}..{EMAX} at nRST@{LVL}V '
                   f'(trig={state["ntrig"]}).',flush=True)
-        elif HAMAFTER>0 and not POR:
+        else:
+            L=state['lands'] or [(0,state['ext'])]      # the single-pass branch does not append
+            print(f'[=] LANDS: {len(L)} in {L[-1][0]} shots, {state["ntrig"]} triggers fired  '
+                  f'exts={[e for _,e in L]}  shots={[s for s,_ in L]}',flush=True)
+        if landed and HAMAFTER>0 and not POR:
             # measure the land rate AT the landed ext (each land re-runs the no-glitch control)
             le=state['ext']; n0=state['ntrig']; l2=0; ack,_=pico_status()
             print(f'[.] hammering the landed ext={le} for {HAMAFTER} more shots (pico: {ack})',flush=True)

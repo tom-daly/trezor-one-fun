@@ -56,3 +56,13 @@ storage-sim/chips/*/la_captures/
 # Jerin-Sunny LA frame archive: 267 MB raw - keep contact sheet + webm only
 docs/archive/jerinsunny_memory_read_frames/frames_all/
 docs/archive/jerinsunny_memory_read_frames/frames_unique/
+# ROM stub build tree (sources and bin/romstub.{lines,sym} are kept; the .bin is covered by *.bin)
+storage-sim/romstub/build/
+# Logic-analyzer captures of the UART lines (CSV, ~25 MB each)
+storage-sim/glitch-results/la/
+
+# device read-data and run logs (contain extracted bytes) — never commit
+storage-sim/glitch-results/*.csv
+storage-sim/glitch-results/*.log
+storage-sim/glitch-results/*.out
+storage-sim/glitch-results/bl_partial_*.txt

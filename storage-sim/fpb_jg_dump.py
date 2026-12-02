@@ -29,6 +29,23 @@ try: import vxi11
 except Exception: vxi11=None
 from serialfind import find_ftdi
 
+# ---- tio1 / tio2 are on the UART lines since 2026-12-01 12:25 (owner: "i put tio1 on the rx and tio2 is on the tx") ----
+# Inputs only. A script that drives them would fight the FTDI or the chip; about sixty older scripts still set them
+# as BOOT0/BOOT1 (tio1 = True / False). This guard turns that into an error at the line that tries it. Every script
+# that imports this module (nearly all of them) gets it.
+try:
+    import chipwhisperer.capture.scopes.cwhardware.ChipWhispererExtra as _CWX
+    def _uart_line_guard(name):
+        prop=getattr(_CWX.GPIOSettings,name)
+        def setter(self,mode):
+            if mode!='high_z':
+                raise RuntimeError(f'scope.io.{name} is on a UART line since 2026-12-01: inputs only ("high_z"). Refusing {mode!r}.')
+            prop.fset(self,mode)
+        setattr(_CWX.GPIOSettings,name,property(prop.fget,setter,prop.fdel,prop.__doc__))
+    for _n in ('tio1','tio2'): _uart_line_guard(_n)
+except Exception as _e:
+    print(f'[!] could not install the tio1/tio2 input-only guard: {type(_e).__name__}: {_e}',flush=True)
+
 HERE=os.path.dirname(os.path.abspath(__file__))
 PAYLOAD=os.path.join(HERE,'bin','payload_f2.bin')
 SRAM=0x20000000; OPTCR=0x40023C14; FP_CTRL=0xE0002000
@@ -255,7 +272,7 @@ def main():
     g.width=40; g.offset=-45; g.repeat=REPEAT
     scope.io.glitch_lp=True; scope.io.glitch_hp=False
     scope.trigger.triggers='tio3'; scope.io.tio3='high_z'
-    scope.io.tio1=True; scope.io.tio2='high_z'; setattr(scope.io,NRST,'high_z')
+    scope.io.tio1='high_z'; scope.io.tio2='high_z'; setattr(scope.io,NRST,'high_z')   # tio1/tio2 are on the UART lines since 2026-12-01: inputs only
     scope.io.target_pwr=True; time.sleep(0.3)
 
     # (1) downgrade glitch -> RDP1
@@ -272,7 +289,7 @@ def main():
     print(f'[+] (2) payload loaded @0x20000000  verify={"OK" if rb==payload else "MISMATCH"}',flush=True)
     if rb!=payload: print('[!] payload verify failed'); return
     # (3) SYSRESETREQ with BOOT0 high -> SRAM-boot runs _stage1 -> arms FPB
-    scope.io.tio1=True; time.sleep(0.01)
+    scope.io.tio1='high_z'                # tio1 is on the UART RX line since 2026-12-01 12:25: never driven
     sysreset(); swd_open(); time.sleep(0.1)
     fpc=_dev.get_mem32(FP_CTRL); rdp=rdp_of()
     print(f'[+] (3) stage1 ran: FP_CTRL=0x{fpc:08x} (EN={fpc&1})  RDP=0x{rdp:02x}',flush=True)
@@ -323,7 +340,7 @@ def main():
               'already up -> set G_EXT2_MIN/MAX to the EARLY window (~19000-20100), not 133k.',flush=True)
     print(f'[.] blip re-glitch: window {E2MIN}-{E2MAX} (span {_span}), {SHOTS2} shots/blip, '
           f'repeat={REPEAT2}{" = NONE" if REPEAT2==0 else ""}',flush=True)
-    scope.io.tio1=True                       # BOOT0 high -> SRAM boot (dead BOOT1)
+    scope.io.tio1='high_z'                 # tio1 is on the UART RX line since 2026-12-01 12:25: never driven (BOOT0 is the Pico's)
     landed=False; best=b''
     _blips=[float(x)/1000. for x in os.environ.get('G_BLIPS','1.5,3,5,10,20,30').split(',') if x.strip()]
     for blip in _blips:
@@ -360,7 +377,7 @@ def main():
     # (5) BOOT0 LOW + NRST -> flash-boot -> FPB redirect -> stage2 -> UART
     print('[.] (5) flash-boot into stage2 (BOOT0 low + NRST) ...',flush=True)
     boot0(high=False)                    # BOOT0 LOW (Pico) -> flash boot -> FPB redirect -> stage2
-    scope.io.tio1=False; time.sleep(0.02)
+    scope.io.tio1='high_z'                # tio1 is on the UART RX line since 2026-12-01 12:25: never driven
     setattr(scope.io,NRST,'gpio_low'); time.sleep(0.05); setattr(scope.io,NRST,'high_z'); time.sleep(0.3)
     greet=b''
     for _ in range(12):

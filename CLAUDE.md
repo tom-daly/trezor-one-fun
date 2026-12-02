@@ -24,6 +24,11 @@ Treat this campaign as an experiment, not a scripted procedure:
 - **Our rig DIFFERS from the papers' rigs** (CW-Lite with no SAD trigger, an active VCAP feed
   instead of caps, Siglent TRIG OUT as the anchor, etc.). We adapt their methods to our
   hardware and must account for the differences explicitly.
+- **Practice-chip findings are NOT evidence for the target (owner, 2026-12-01).** Most of the record
+  before 2026-11-30 was measured on an open, stock chip at RDP0/RDP1. The target is the
+  owner's real RDP2 Trezor chip. Do not cite an earlier result as a fact about the target;
+  re-measure it there, or go to the published research and the manuals. Say which chip a
+  measurement was taken on.
 - **The hardware is not fixed — it can be changed or expanded** (add a cap, a Schmitt trigger,
   a series R, move a trigger tap, rewire a scope channel) to reach the most efficient, reliable
   result. Prefer the change that makes the result PROVABLE and REPEATABLE over a clever
@@ -73,12 +78,17 @@ without the FINDINGS entry.
   dies with it — do not stack mirrors across runs:
   `setsid bash -c "exec stdbuf -oL tail -n 0 -f --pid=<run-pid> <run.log> | stdbuf -oL grep --line-buffered -vaE 'xdrlib|Device|Exception ignored|ConversionError|rpc\.py|vxi11\.py|_call|self\.|Timeout in OpenADC' >> <abs-path>/storage-sim/glitch-results/live.log" &`
   then CONFIRM the window moves: `live.log` must grow between two checks while
-  the run progresses (it sat blind for two runs on 2026-11-30).
+  the run progresses (it sat blind for two runs on 2026-11-30, and again from
+  12:37 to 19:00 that day through eight runs).
+- EASIEST, and the default from now on: run the command THROUGH
+  `storage-sim/livewrap.sh <run.log> <command ...>` (from storage-sim). It tees
+  the full log, filters the terminal, and starts exactly one PID-bound mirror that
+  dies with the run. When the owner runs the command, hand them the livewrap form.
 - Launch pattern when the window is NOT up — xterm + `-hold`, NOT
   gnome-terminal (its client exits and the server owns the window, so it can't
   be verified and kept going stale). With
   `DISPLAY=:1 XDG_RUNTIME_DIR=/run/user/1000 DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/1000/bus`:
-  `setsid xterm -T "DUMP CHAIN (live)" -geometry 140x44 -fa Monospace -fs 10 -bg black -fg green -hold -e bash -lc "tail -n +1 -F /home/tdaly/trezor-btc/storage-sim/glitch-results/live.log" &`
+  `setsid xterm -T "DUMP CHAIN (live)" -geometry 140x44 -fa Monospace -fs 10 -bg black -fg cyan -hold -e bash -lc "tail -n +1 -F /home/tdaly/trezor-btc/storage-sim/glitch-results/live.log" &`
 - Don't leave orphaned follow-terminals or stacked mirrors: kill the tail by
   explicit PID at run end and session shutdown (13 were left dangling on
   2026-11-29/30).
