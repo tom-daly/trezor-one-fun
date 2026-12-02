@@ -54,11 +54,21 @@ __global__ void crack_kernel(trezor_target_t target, mask_spec_t spec,
   }
 }
 
+#if defined(_WIN32)
+#include <windows.h>
+static double now_s(void) {
+  LARGE_INTEGER freq, ctr;
+  QueryPerformanceFrequency(&freq);
+  QueryPerformanceCounter(&ctr);
+  return (double)ctr.QuadPart / (double)freq.QuadPart;
+}
+#else
 static double now_s(void) {
   struct timespec ts;
   clock_gettime(CLOCK_MONOTONIC, &ts);
   return ts.tv_sec + ts.tv_nsec * 1e-9;
 }
+#endif
 
 /* Public entry used by both the real run and `selftest` (via gpu_crack_run). */
 extern "C" int gpu_crack_run(const trezor_target_t *target,

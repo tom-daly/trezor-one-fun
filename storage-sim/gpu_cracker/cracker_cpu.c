@@ -13,11 +13,21 @@
 #include <time.h>
 #include "crack_host.h"
 
+#if defined(_WIN32)
+#include <windows.h>
+static double now_s(void) {
+  LARGE_INTEGER freq, ctr;
+  QueryPerformanceFrequency(&freq);
+  QueryPerformanceCounter(&ctr);
+  return (double)ctr.QuadPart / (double)freq.QuadPart;
+}
+#else
 static double now_s(void) {
   struct timespec ts;
   clock_gettime(CLOCK_MONOTONIC, &ts);
   return ts.tv_sec + ts.tv_nsec * 1e-9;
 }
+#endif
 
 int main(int argc, char **argv) {
   crack_cfg_t cfg;
