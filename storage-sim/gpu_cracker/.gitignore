@@ -1,0 +1,5 @@
+# build artifacts
+cracker
+cracker_cpu
+test_vectors
+*.o
