@@ -3,7 +3,7 @@
 #
 # Walks PIN length from --start upward (digits 1-9 only -> 9^L per length),
 # printing for each length: the range, the candidate count, the measured GPU
-# rate, and an estimated time, then runs the cracker (which prints a live
+# rate, and an estimated time, then runs the pin-finder (which prints a live
 # running count + cand/s). Stops as soon as a PIN is found.
 #
 # Milestone lines (banners, rate, results) are also appended to $SEARCH_LOG
@@ -34,7 +34,7 @@ done
 SEARCH_LOG="${SEARCH_LOG:-}"
 say() { echo "$@"; [ -n "$SEARCH_LOG" ] && echo "$(date '+%H:%M:%S') $*" >> "$SEARCH_LOG"; }
 
-CR=./cracker            # Git Bash resolves this to cracker.exe
+CR=./pin-finder            # Git Bash resolves this to pin-finder.exe
 BASE=( --image "$IMAGE" --uid "$UID_HEX" --kdf "$KDF" --alphabet "$ALPHA" )
 [ -n "$OTP3" ] && BASE+=( --otp3 "$OTP3" )
 NALPHA=${#ALPHA}

@@ -1,9 +1,9 @@
-# Trezor One GPU PIN cracker - build file.
+# Trezor One GPU PIN pin-finder - build file.
 #
 # Targets:
-#   make cpu        -> build CPU reference cracker + primitive KAT test (no CUDA)
+#   make cpu        -> build CPU reference pin-finder + primitive KAT test (no CUDA)
 #   make test       -> build+run CPU primitive KAT and end-to-end CPU test (no GPU)
-#   make gpu        -> build the CUDA cracker (needs nvcc; arch sm_75 = RTX 2070)
+#   make gpu        -> build the CUDA pin-finder (needs nvcc; arch sm_75 = RTX 2070)
 #   make all        -> cpu + gpu
 #   make selftest   -> build CPU + GPU, then cross-check the GPU kernel vs the
 #                      CPU reference on generated known vectors (RUN ON THE 2070)
@@ -22,18 +22,18 @@ NVFLAGS ?= -O3 -I. -arch=sm_$(SM)
 
 all: cpu gpu
 
-cpu: cracker_cpu test_vectors
+cpu: pin-finder-cpu test_vectors
 
-cracker_cpu: cracker_cpu.c crack_host.h crypto.h trezor_pin.h
-	$(CC) $(CFLAGS) cracker_cpu.c -o cracker_cpu
+pin-finder-cpu: pin_finder_cpu.c crack_host.h crypto.h trezor_pin.h
+	$(CC) $(CFLAGS) pin_finder_cpu.c -o pin-finder-cpu
 
 test_vectors: test_vectors.c crypto.h
 	$(CC) $(CFLAGS) test_vectors.c -o test_vectors
 
-gpu: cracker
+gpu: pin-finder
 
-cracker: cracker.cu crack_host.h crypto.h trezor_pin.h
-	$(NVCC) $(NVFLAGS) cracker.cu -o cracker
+pin-finder: pin_finder.cu crack_host.h crypto.h trezor_pin.h
+	$(NVCC) $(NVFLAGS) pin_finder.cu -o pin-finder
 
 # No-GPU test: primitive KAT + end-to-end CPU crack of a generated vector.
 test: cpu
@@ -48,5 +48,5 @@ selftest: all
 	PYTHON=$(PYTHON) ./selftest.sh
 
 clean:
-	rm -f cracker cracker_cpu test_vectors
-	rm -f /tmp/gpu_cracker_vec_*.bin /tmp/gpu_cracker_vec_*.txt
+	rm -f pin-finder pin-finder-cpu test_vectors
+	rm -f /tmp/pin-finder_vec_*.bin /tmp/pin-finder_vec_*.txt

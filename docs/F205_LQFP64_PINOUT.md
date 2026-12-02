@@ -49,7 +49,7 @@ copper-verified, consistent with all cross-checks, not needed by the rig.
 | 25 | PC5 | [SYM] (used: N$19) |
 | 26 | PB0 | [SYM] (used: N$3) |
 | 27 | PB1 | [SYM] (used: N$7) |
-| 28 | **PB2/BOOT1** | [SYM] **no net on stock board** (floats); locked chip's input bond is DEAD — clean chips are fine |
+| 28 | **PB2/BOOT1** | [SYM] **no net on stock board** (floats). "Locked chip's input bond is DEAD" is a **2026-11-15 inference**, not a measurement: PB2 read high while *floating* and a wire never reached pad 28. As of 2026-11-30 no LOW has ever been shown to reach this lead (four wiring attempts failed to conduct; an all-GPIO scan saw nothing follow the Pico output). It is also not established which physical chip that note applies to |
 | 29 | PB10 | [SYM] (USART3-alt TX in bootloader) |
 | 30 | PB11 | [SYM] (USART3-alt RX in bootloader) |
 | 31 | **VCAP_1** | [BRD+BHV] floating on stock board (no cap!); **glitch injection point** |

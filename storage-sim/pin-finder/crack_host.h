@@ -1,13 +1,13 @@
 /*
- * crack_host.h - HOST-ONLY helpers shared by the CPU and GPU cracker front ends:
+ * crack_host.h - HOST-ONLY helpers shared by the CPU and GPU pin-finder front ends:
  * hex parsing, extracting the EDEK_PVC entry from a raw NORCOW storage image
  * (ported from bl_norcow_parse.py walk(): F2 build, 4-byte alignment, key
  * 0x0002, 60 bytes, copy-on-write last-write-wins), building the target
  * (hardware_salt = SHA256(UID||OTP3)), and turning a mask / length range into a
  * list of mask_spec_t templates. No CUDA here.
  */
-#ifndef GPU_CRACKER_CRACK_HOST_H
-#define GPU_CRACKER_CRACK_HOST_H
+#ifndef PIN_FINDER_CRACK_HOST_H
+#define PIN_FINDER_CRACK_HOST_H
 
 #include <stdio.h>
 #include <stdlib.h>
@@ -278,4 +278,4 @@ static inline int crack_build_target(const crack_cfg_t *c,
   return 0;
 }
 
-#endif /* GPU_CRACKER_CRACK_HOST_H */
+#endif /* PIN_FINDER_CRACK_HOST_H */

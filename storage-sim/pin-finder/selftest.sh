@@ -16,12 +16,12 @@ cd "$(dirname "$0")"
 PYTHON="${PYTHON:-python3}"
 TMP="${TMPDIR:-/tmp}"
 
-[ -x ./cracker ]     || { echo "build the GPU cracker first: make gpu"; exit 1; }
-[ -x ./cracker_cpu ] || { echo "build the CPU cracker first: make cpu"; exit 1; }
+[ -x ./pin-finder ]     || { echo "build the GPU pin-finder first: make gpu"; exit 1; }
+[ -x ./pin-finder-cpu ] || { echo "build the CPU pin-finder first: make cpu"; exit 1; }
 
 pass=0; fail=0
 gen() { # pin version uid -> image path (echoed)
-  local img="$TMP/gpu_cracker_self_$2_$1.bin"
+  local img="$TMP/pin-finder_self_$2_$1.bin"
   $PYTHON gen_vector.py --pin "$1" --version "$2" --uid "$3" --out-image "$img" >/dev/null
   echo "$img"
 }
@@ -31,8 +31,8 @@ xcheck() { # label pin version uid crack-args...
   local label="$1" pin="$2" ver="$3" uid="$4"; shift 4
   local img; img=$(gen "$pin" "$ver" "$uid")
   local gpu cpu gp cp
-  gpu=$(./cracker     --image "$img" --uid "$uid" "$@" 2>/dev/null | grep 'PIN FOUND' || true)
-  cpu=$(./cracker_cpu --image "$img" --uid "$uid" "$@" 2>/dev/null | grep 'PIN FOUND' || true)
+  gpu=$(./pin-finder     --image "$img" --uid "$uid" "$@" 2>/dev/null | grep 'PIN FOUND' || true)
+  cpu=$(./pin-finder-cpu --image "$img" --uid "$uid" "$@" 2>/dev/null | grep 'PIN FOUND' || true)
   gp=$(pin_of "$gpu"); cp=$(pin_of "$cpu")
   if [ "$gp" = "$pin" ] && [ "$cp" = "$pin" ]; then
     echo "  [PASS] $label  GPU=$gp CPU=$cp (expected $pin)"; pass=$((pass+1))
@@ -45,7 +45,7 @@ gpu_only() { # label pin version uid crack-args...
   local label="$1" pin="$2" ver="$3" uid="$4"; shift 4
   local img; img=$(gen "$pin" "$ver" "$uid")
   local gpu gp
-  gpu=$(./cracker --image "$img" --uid "$uid" "$@" 2>/dev/null | grep 'PIN FOUND' || true)
+  gpu=$(./pin-finder --image "$img" --uid "$uid" "$@" 2>/dev/null | grep 'PIN FOUND' || true)
   gp=$(pin_of "$gpu")
   if [ "$gp" = "$pin" ]; then
     echo "  [PASS] $label  GPU=$gp (expected $pin)"; pass=$((pass+1))

@@ -1,6 +1,6 @@
 # build artifacts
-cracker
-cracker_cpu
+pin-finder
+pin-finder-cpu
 test_vectors
 *.o
 

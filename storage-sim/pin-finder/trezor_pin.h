@@ -9,8 +9,8 @@
  * to decrypt ekeys: the PVC is the first 8 bytes of the RFC7539 Poly1305 tag
  * computed over the ciphertext ekeys with empty AAD, so we compute just that.
  */
-#ifndef GPU_CRACKER_TREZOR_PIN_H
-#define GPU_CRACKER_TREZOR_PIN_H
+#ifndef PIN_FINDER_TREZOR_PIN_H
+#define PIN_FINDER_TREZOR_PIN_H
 
 #include "crypto.h"
 
@@ -79,4 +79,4 @@ HD static inline void mask_expand(const mask_spec_t *m, uint64_t idx,
   *pin_len_out = m->tmpl_len;
 }
 
-#endif /* GPU_CRACKER_TREZOR_PIN_H */
+#endif /* PIN_FINDER_TREZOR_PIN_H */

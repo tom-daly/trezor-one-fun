@@ -1,5 +1,5 @@
 /*
- * crypto.h - self-contained crypto primitives for the Trezor One PIN cracker.
+ * crypto.h - self-contained crypto primitives for the Trezor One PIN pin-finder.
  *
  * Every function is marked HD (host+device). Under nvcc HD expands to
  * `__host__ __device__`, so the EXACT same source compiles into the CUDA
@@ -11,7 +11,7 @@
  *   - SHA-256               (FIPS 180-4)
  *   - HMAC-SHA-256          (RFC 2104)
  *   - PBKDF2-HMAC-SHA256    (RFC 8018) - a general version (any salt/dkLen) and
- *                           a fast version specialised for the cracker's shape
+ *                           a fast version specialised for the pin-finder's shape
  *   - ChaCha20 block        (RFC 7539 / RFC 8439)
  *   - Poly1305              (RFC 7539, poly1305-donna-32, public domain)
  *   - ChaCha20-Poly1305 tag (RFC 7539 AEAD tag only)
@@ -19,8 +19,8 @@
  * No dynamic allocation, no libc beyond memcpy/memset-equivalents (written
  * inline so device code has no host dependency).
  */
-#ifndef GPU_CRACKER_CRYPTO_H
-#define GPU_CRACKER_CRYPTO_H
+#ifndef PIN_FINDER_CRYPTO_H
+#define PIN_FINDER_CRYPTO_H
 
 #include <stdint.h>
 #include <stddef.h>
@@ -72,25 +72,35 @@ HD static inline void sha256_transform(uint32_t state[8],
       0x19a4c116, 0x1e376c08, 0x2748774c, 0x34b0bcb5, 0x391c0cb3, 0x4ed8aa4a,
       0x5b9cca4f, 0x682e6ff3, 0x748f82ee, 0x78a5636f, 0x84c87814, 0x8cc70208,
       0x90befffa, 0xa4506ceb, 0xbef9a3f7, 0xc67178f2};
-  uint32_t w[64];
+  /* 16-word ROLLING message schedule (not w[64]): keeps per-thread register
+   * pressure low so the kernel gets high GPU occupancy. w[i&15] holds w[i-16];
+   * each round i>=16 overwrites it in place with the freshly derived word.
+   * Mathematically identical to the full-schedule form (CPU KATs verify). */
+  uint32_t w[16];
+#pragma unroll
   for (int i = 0; i < 16; i++) {
     w[i] = ((uint32_t)block[i * 4] << 24) |
            ((uint32_t)block[i * 4 + 1] << 16) |
            ((uint32_t)block[i * 4 + 2] << 8) | ((uint32_t)block[i * 4 + 3]);
   }
-  for (int i = 16; i < 64; i++) {
-    uint32_t s0 = sha_rotr(w[i - 15], 7) ^ sha_rotr(w[i - 15], 18) ^
-                  (w[i - 15] >> 3);
-    uint32_t s1 =
-        sha_rotr(w[i - 2], 17) ^ sha_rotr(w[i - 2], 19) ^ (w[i - 2] >> 10);
-    w[i] = w[i - 16] + s0 + w[i - 7] + s1;
-  }
   uint32_t a = state[0], b = state[1], c = state[2], d = state[3];
   uint32_t e = state[4], f = state[5], g = state[6], h = state[7];
+#pragma unroll
   for (int i = 0; i < 64; i++) {
+    uint32_t wi;
+    if (i < 16) {
+      wi = w[i & 15];
+    } else {
+      uint32_t w15 = w[(i + 1) & 15];  /* w[i-15] */
+      uint32_t w2 = w[(i + 14) & 15];  /* w[i-2]  */
+      uint32_t s0 = sha_rotr(w15, 7) ^ sha_rotr(w15, 18) ^ (w15 >> 3);
+      uint32_t s1 = sha_rotr(w2, 17) ^ sha_rotr(w2, 19) ^ (w2 >> 10);
+      wi = w[i & 15] + s0 + w[(i + 9) & 15] + s1; /* w[i-16]+s0+w[i-7]+s1 */
+      w[i & 15] = wi;
+    }
     uint32_t S1 = sha_rotr(e, 6) ^ sha_rotr(e, 11) ^ sha_rotr(e, 25);
     uint32_t ch = (e & f) ^ ((~e) & g);
-    uint32_t t1 = h + S1 + ch + SHA256_K[i] + w[i];
+    uint32_t t1 = h + S1 + ch + SHA256_K[i] + wi;
     uint32_t S0 = sha_rotr(a, 2) ^ sha_rotr(a, 13) ^ sha_rotr(a, 22);
     uint32_t maj = (a & b) ^ (a & c) ^ (b & c);
     uint32_t t2 = S0 + maj;
@@ -179,7 +189,7 @@ HD static inline void hmac_sha256(const uint8_t *key, size_t keylen,
 
 /* =================== PBKDF2-HMAC-SHA256 (general) ===================
  * Any salt length, any iteration count, any dkLen. Built on the general
- * HMAC above; used for the KAT tests. (The cracker uses the fast variant
+ * HMAC above; used for the KAT tests. (The pin-finder uses the fast variant
  * below, which is tested against the SAME vectors.) */
 HD static inline void pbkdf2_hmac_sha256_generic(const uint8_t *pw,
                                                  size_t pwlen,
@@ -212,7 +222,7 @@ HD static inline void pbkdf2_hmac_sha256_generic(const uint8_t *pw,
 }
 
 /* =================== PBKDF2-HMAC-SHA256 (fast) ===================
- * Specialised for the cracker's hot loop:
+ * Specialised for the pin-finder's hot loop:
  *   - password (PIN) is short (<= 64 bytes),
  *   - every HMAC message is a single SHA-256 block (msglen <= 55),
  *     true here because U1 message = salt(36)+4 = 40, and later Ui = 32.
@@ -353,7 +363,7 @@ HD static inline void chacha20_block(const uint8_t key[32], uint32_t counter,
 }
 
 /* ChaCha20 stream encrypt/decrypt (RFC 7539 2.4), counter starts at
- * `initial_counter`. Only needed for a KAT; the cracker does not use it. */
+ * `initial_counter`. Only needed for a KAT; the pin-finder does not use it. */
 HD static inline void chacha20_xor(const uint8_t key[32],
                                    uint32_t initial_counter,
                                    const uint8_t nonce[12], const uint8_t *in,
@@ -536,4 +546,4 @@ HD static inline void chacha20poly1305_tag(const uint8_t key[32],
   poly1305_finish(&pctx, tag);
 }
 
-#endif /* GPU_CRACKER_CRYPTO_H */
+#endif /* PIN_FINDER_CRYPTO_H */

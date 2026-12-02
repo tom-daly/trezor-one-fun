@@ -3,7 +3,7 @@
 
 Produces a valid (storage_salt, ekeys, pvc) EDEK_PVC entry for a chosen PIN and
 chosen hardware salt (UID/OTP), plus a minimal NORCOW storage image, so the
-cracker can be tested end-to-end with NO real device. Self-contained: uses only
+pin-finder can be tested end-to-end with NO real device. Self-contained: uses only
 hashlib + pycryptodome, matching decrypt_storage.py's _kek_keiv / try_pin math.
 
 NEVER feed this real device data; it is a test-vector generator. The DEK/SAK and
@@ -85,7 +85,7 @@ def main():
     edek = make_edek(args.pin, hw_salt, salt4, keys48, args.version)
 
     # Self-check: re-derive and confirm the PVC matches (proves the vector is
-    # internally valid, independent of the cracker under test).
+    # internally valid, independent of the pin-finder under test).
     kek, keiv = kek_keiv(args.pin, hw_salt, salt4, args.version)
     c = ChaCha20_Poly1305.new(key=kek, nonce=keiv)
     c.encrypt(keys48)

@@ -1,16 +1,16 @@
 /*
- * cracker.cu - CUDA PIN cracker for Trezor One legacy encrypted storage.
+ * pin_finder.cu - CUDA PIN pin-finder for Trezor One legacy encrypted storage.
  *
  * Each GPU thread tests ONE candidate PIN: it runs PBKDF2-HMAC-SHA256 (20000
  * iters for v5, 10000x2 for v4) + the ChaCha20-Poly1305 PVC check, exactly the
  * device-function code in trezor_pin.h / crypto.h. The host enumerates the
  * search space (mask or length range), splits it into chunks, and launches the
  * kernel per chunk. The same trezor_pvc_check runs on the CPU reference
- * (cracker_cpu.c) and in the primitive tests, so passing those proves this
+ * (pin_finder_cpu.c) and in the primitive tests, so passing those proves this
  * kernel's arithmetic.
  *
  * Build:  make            (nvcc, arch sm_75 for RTX 2070)
- * Run:    ./cracker --image storage.bin --uid <hex> [--otp3 <hex>] \
+ * Run:    ./pin-finder --image storage.bin --uid <hex> [--otp3 <hex>] \
  *                   (--mask 1?3?5? | --len-min 4 --len-max 6) [--alphabet 123456789]
  */
 #include <cuda_runtime.h>
@@ -34,9 +34,17 @@ typedef struct {
   uint8_t pin[TZ_MAX_PIN];
 } crack_result_t;
 
-__global__ void crack_kernel(trezor_target_t target, mask_spec_t spec,
-                             uint64_t base, uint64_t count,
-                             crack_result_t *res) {
+/* __launch_bounds__(256, TZ_LB_MIN): fit <=256 threads/block with >=TZ_LB_MIN
+ * resident blocks/SM. Higher min => more occupancy but fewer registers (risks
+ * spill); lower min => more registers per thread (less/no spill). Tunable at
+ * build time with -DTZ_LB_MIN=N; 2 was the measured sweet spot (no spill). */
+#ifndef TZ_LB_MIN
+#define TZ_LB_MIN 2
+#endif
+__global__ void __launch_bounds__(256, TZ_LB_MIN)
+    crack_kernel(trezor_target_t target, mask_spec_t spec,
+                 uint64_t base, uint64_t count,
+                 crack_result_t *res) {
   uint64_t tid = (uint64_t)blockIdx.x * blockDim.x + threadIdx.x;
   if (tid >= count) return;
   if (res->found) return; /* cheap early-out once someone wins */

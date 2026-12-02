@@ -1,6 +1,6 @@
-# Trezor One legacy-storage GPU PIN cracker
+# Trezor One legacy-storage GPU PIN pin-finder
 
-Self-contained offline cracker for a **Trezor One** legacy *encrypted storage*
+Self-contained offline pin-finder for a **Trezor One** legacy *encrypted storage*
 PIN. Given the device's `EDEK_PVC` entry plus its `UID` and `OTP` block 3, it
 runs the exact firmware key-derivation (PBKDF2-HMAC-SHA256) and PIN verification
 (ChaCha20-Poly1305 PVC check) across a PIN search space on an NVIDIA GPU and
@@ -59,11 +59,11 @@ has been cross-checked against `decrypt_storage.py` for both v4 and v5.
 | `crypto.h` | All crypto primitives (SHA-256, HMAC, PBKDF2, ChaCha20, Poly1305, AEAD tag). Every function is `HD` = host+device, so the **same source compiles into the CUDA kernel and the CPU/test binaries**. |
 | `trezor_pin.h` | `trezor_pvc_check()` (one candidate -> PIN correct?) and `mask_expand()` (candidate index -> PIN). Host+device. |
 | `crack_host.h` | Host-only: hex parsing, NORCOW image walk to extract `EDEK_PVC` (ported from `../bl_norcow_parse.py`), target build, mask/length parsing, CLI. |
-| `cracker.cu` | **CUDA** cracker: kernel (one thread = one candidate) + host chunked enumeration. |
-| `cracker_cpu.c` | CPU build of the cracker — same device code in a host loop. End-to-end oracle and `selftest` reference. |
+| `pin_finder.cu` | **CUDA** pin-finder: kernel (one thread = one candidate) + host chunked enumeration. |
+| `pin_finder_cpu.c` | CPU build of the pin-finder — same device code in a host loop. End-to-end oracle and `selftest` reference. |
 | `test_vectors.c` | Primitive KAT against published vectors (FIPS-180, RFC 4231, PBKDF2-HMAC-SHA256, RFC 7539). Runs with no GPU. |
 | `gen_vector.py` | Generates known-answer `(storage_salt, ekeys, pvc)` + a NORCOW image for a chosen PIN and hardware salt. Self-contained (hashlib + pycryptodome). |
-| `run_cpu_e2e.sh` | End-to-end CPU test (no GPU): generate a vector, show the CPU cracker finds the PIN. |
+| `run_cpu_e2e.sh` | End-to-end CPU test (no GPU): generate a vector, show the CPU pin-finder finds the PIN. |
 | `selftest.sh` | **Run on the 2070.** Cross-checks the GPU kernel against the CPU reference on known vectors before any real run. |
 | `Makefile` | `cpu`, `gpu`, `test`, `selftest`, `clean`. |
 
@@ -100,8 +100,8 @@ For a different GPU, override the arch: `make gpu SM=86` (Ampere), `SM=89`
 ## Build
 
 ```bash
-make cpu       # CPU cracker + KAT test (no CUDA needed)
-make gpu       # CUDA cracker  (needs nvcc; defaults to sm_75)
+make cpu       # CPU pin-finder + KAT test (no CUDA needed)
+make gpu       # CUDA pin-finder  (needs nvcc; defaults to sm_75)
 make all       # both
 ```
 
@@ -128,16 +128,16 @@ all-`0xFF`). Choose a search space with a mask or a length range.
 
 ```bash
 # length range: all 6-digit PINs (keypad digits 1-9)
-./cracker --image storage.bin --uid 00112233... --len 6
+./pin-finder --image storage.bin --uid 00112233... --len 6
 
 # length range min..max
-./cracker --image storage.bin --uid 00112233... --len-min 4 --len-max 9
+./pin-finder --image storage.bin --uid 00112233... --len-min 4 --len-max 9
 
 # hashcat-style mask: '?' = unknown digit, other chars fixed
-./cracker --image storage.bin --uid 00112233... --mask '49?8?1'
+./pin-finder --image storage.bin --uid 00112233... --mask '49?8?1'
 
 # EDEK hex instead of an image, forcing the v4 KDF
-./cracker --edek <120hex> --uid 00112233... --kdf 4 --len 4
+./pin-finder --edek <120hex> --uid 00112233... --kdf 4 --len 4
 ```
 
 Options:
@@ -199,7 +199,7 @@ So full 1-9 spaces up to ~9 digits are very practical; 10 digits is feasible
 over hours. Narrow the space with a mask whenever you know any digits.
 
 ```bash
-./cracker --edek <120hex> --uid <24hex> --bench 2000000   # measure YOUR 2070
+./pin-finder --edek <120hex> --uid <24hex> --bench 2000000   # measure YOUR 2070
 ```
 
 ---

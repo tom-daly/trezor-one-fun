@@ -1,13 +1,13 @@
 /*
- * cracker_cpu.c - CPU build of the cracker. Single-threaded reference that runs
+ * pin_finder_cpu.c - CPU build of the pin-finder. Single-threaded reference that runs
  * the IDENTICAL device-function code (trezor_pvc_check / mask_expand from
  * trezor_pin.h) the GPU kernel runs, just in a host loop. Used:
  *   - as the end-to-end correctness oracle (finds a generated known PIN here,
  *     with no GPU), and
  *   - by `make selftest` on the user's machine as the cross-check reference.
  *
- * Build:  cc -O3 -I. cracker_cpu.c -o cracker_cpu
- * Run:    ./cracker_cpu --image storage.bin --uid <hex> [--otp3 <hex>] \
+ * Build:  cc -O3 -I. pin_finder_cpu.c -o pin-finder-cpu
+ * Run:    ./pin-finder-cpu --image storage.bin --uid <hex> [--otp3 <hex>] \
  *                       (--mask 1?3?5? | --len-min 4 --len-max 6) [--alphabet 123456789]
  */
 #include <time.h>
