@@ -31,6 +31,18 @@ hardware_salt = SHA256( UID[12] || OTP[32] )          # 44 input bytes
 salt          = hardware_salt(32) || storage_salt(4)  # ext_salt is NULL on Trezor One
 ```
 
+> **UID word order — read this before a real run.** `UID[12]` here is **not** the memory order of a
+> dump of `0x1FFF7A10`. The firmware calls ST's `desig_get_unique_id()`, which stores the words from
+> the top address down: `UID[0] = *(uint32_t *)0x1FFF7A18`, `UID[1] = *0x1FFF7A14`,
+> `UID[2] = *0x1FFF7A10` (read out of the 1.13.1-based and the 1.14.1 firmware images on 2026-12-02).
+> So when `--uid` is copied from a dump of `0x1FFF7A10`, pass **`--uid-dump-order`** (it reverses
+> the three words), or reverse them yourself: `uid[8:12] + uid[4:8] + uid[0:4]`.
+> Hashing the dump order gives a wrong salt and a clean "not found": it cost a full day on two real
+> chips on 2026-12-02 (every search of that day, including a 9-place GPU sweep, used it). With the
+> words in the firmware order the owner's PINs opened both storages at once.
+> Without the flag the hex is taken as given, in the firmware order (the self-test vectors are built
+> that way and stay valid).
+
 Two KDF variants (auto-selected from the storage version, or forced with `--kdf`):
 
 * **v5** (storage version 5, current):
@@ -134,7 +146,7 @@ all-`0xFF`). Choose a search space with a mask or a length range.
 ./pin-finder --image storage.bin --uid 00112233... --len-min 4 --len-max 9
 
 # hashcat-style mask: '?' = unknown digit, other chars fixed
-./pin-finder --image storage.bin --uid 00112233... --mask '49?8?1'
+./pin-finder --image storage.bin --uid 00112233... --mask '1?3?5?7?'
 
 # EDEK hex instead of an image, forcing the v4 KDF
 ./pin-finder --edek <120hex> --uid 00112233... --kdf 4 --len 4

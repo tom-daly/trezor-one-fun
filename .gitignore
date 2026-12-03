@@ -82,3 +82,10 @@ storage-sim/glitch-results/*.stop
 # large public reference PDFs (freely downloadable from ST)
 docs/pm0059/
 docs/rm0033/
+
+# Decrypted storages (seed phrase + PIN) and the owner's real-chip workspaces - never commit.
+# (2026-12-02: chips/chip-4 and chips/chip-t3 were untracked but NOT ignored.)
+storage-sim/chips/*/CRACKED.txt
+storage-sim/chips/chip-4/
+storage-sim/chips/chip-t3/
+storage-sim/chips/chip-5/

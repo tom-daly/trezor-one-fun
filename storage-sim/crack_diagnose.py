@@ -13,6 +13,12 @@ It only finds SINGLE-byte errors; a multi-byte / whole-block misread needs a har
 Reuses decrypt_storage.try_pin (the validated KDF) and bl_norcow_parse for the EDEK_PVC entry.
 
   crack_diagnose.py <storage_image> --pin <digits> --uid <hex> --otp3 <hex> [--kdf v4|v5|both]
+
+UID WORD ORDER (2026-12-02 21:10): this tool hashes --uid as given. The firmware reads the UID words from
+0x1FFF7A18 down (ST desig_get_unique_id: UID[0] = 0x1FFF7A18 word, then 0x1FFF7A14, then 0x1FFF7A10), so a
+UID copied from a memory dump of 0x1FFF7A10 must have its three words reversed FIRST (uid[8:12] + uid[4:8] +
+uid[0:4]), e.g. with decrypt_storage.hw_salt_from_dump().  Hashing the dump order gave the false negatives
+of 2026-12-02 on two real chips.
 """
 import argparse, hashlib, sys, time
 import bl_norcow_parse as norcow

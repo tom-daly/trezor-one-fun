@@ -1,7 +1,7 @@
 # PROJECT MAP — Trezor One RDP1 glitch campaign
 
 Index of what this project is, where everything lives, and the lessons paid for in bench time.
-**Keep this maintained as we go** (see CLAUDE.md "LIVING DOCS"). Last updated **2026-12-02 11:10**.
+**Keep this maintained as we go** (see CLAUDE.md "LIVING DOCS"). Last updated **2026-12-02 21:55**.
 The status block below is a snapshot — refresh it from `storage-sim/FINDINGS.md` "CURRENT STATE OF
 KNOWLEDGE" whenever the blocker moves.
 
@@ -20,7 +20,30 @@ brute-force, not against `known-answer.json`.
 
 **Current method:** Joe Grand's **RDP2→RDP1 downgrade + SRAM-payload flash dump**, on the
 **Siglent TRIG OUT → tio3** hardware anchor rig (replaces the CW-Lite's missing SAD trigger).
-> **LATEST (2026-12-02 14:16): THE WHOLE USED STORAGE AREA OF THE TEST CHIP IS ON DISK, EDEK_PVC INCLUDED.**
+> **LATEST (2026-12-02 21:55): THREE CHIPS CRACKED TODAY - CHIP 3 (glitch dump), CHIP 4 (RDP level 0, SWD dump; the
+> owner's PIN) AND CHIP 5 (RDP level 0, SWD dump; PIN found by brute force in 157 s).** PINs and mnemonics: `storage-sim/chips/{chip-t3,chip-4,chip-5}/CRACKED.txt`
+> (owner-only, git-ignored). Chip 5 (21:46-21:52): unprotected, byte-identical bootloader and firmware to chip 4; no
+> glitch fired. Runbook row 2b added for unprotected chips. The live window "DUMP CHAIN (live)" had lost its tail
+> process (frozen while the log grew) and was restarted at 21:54 - check the feeder with `pgrep -x tail`, not only the
+> log (CLAUDE.md "CAMPAIGN RUNS").
+> **(2026-12-02 21:25): THE WHOLE CHAIN WORKS END TO END ON THE TEST CHIP - GLITCH DUMP → PIN → MNEMONIC.**
+> **Chip 3 (the level-1 chip) and chip 4 (RDP level 0) are both cracked.** PINs and 24-word mnemonics (BIP39 checksums
+> valid) are in `storage-sim/chips/chip-t3/CRACKED.txt` and `storage-sim/chips/chip-4/CRACKED.txt` (mode 0600, git-ignored;
+> never printed).
+> **Why every earlier search said "PIN not found" (FINDINGS 21:05–21:25):** the firmware hashes the hardware salt as
+> `SHA256(UID ‖ OTP block 3)` with the UID's three words in the order ST's `desig_get_unique_id()` stores them - the
+> `0x1FFF7A18` word first, then `0x1FFF7A14`, then `0x1FFF7A10` (read out of the firmware binaries). A block read at
+> `0x1FFF7A00` starts with the `0x1FFF7A10` word; every tool hashed that dump order. The KDF was right all along.
+> **Fixed tools:** `decrypt_storage.py` (`--uid` = bytes as dumped; `hw_salt_from_dump`), `crack_brute.py`,
+> `kdf_variant_sweep.py`, `pin_try_variants.py`, `pin-finder` (`--uid-dump-order`); runbook §4.
+> **For the real device (RDP2, firmware 1.13.1 - same library):** once its storage, UID and OTP block 3 are read, the
+> corrected tools apply unchanged. **The one open step is still RDP2 → the level-1 state, which has no controlled recipe.**
+> Chip 4 (read over SWD at level 0, no glitch; `storage-sim/chips/chip-4/`): bootloader "1.12.2" and firmware "1.14.1"
+> are non-official builds, the firmware is cut off by the flash end (FINDINGS 20:30–21:05) - true, but not the cause.
+> NOTE: `storage-sim/storage.bin` and `storage-sim/known-answer.json` no longer belong together (different storage
+> salt) - they are not a usable known answer.
+>
+> **(2026-12-02 14:16): THE WHOLE USED STORAGE AREA OF THE TEST CHIP IS ON DISK, EDEK_PVC INCLUDED.**
 > `storage-sim/glitch-results/bl_read_*.bin`: storage 0x08008000..0x080084CF contiguous (item chain ends at
 > 0x080083F4, where the erased space begins) + the bootloader's vector table at 0x08000000, read through the chip's
 > own bootloader after a glitch: 12 clean flips today. `bl_norcow_parse.py` lists every item (PIN_LOGS, WIPE_CODE_DATA,

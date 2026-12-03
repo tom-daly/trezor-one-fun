@@ -5,12 +5,43 @@ happens. Treat as history; verify current state against the rig before acting.
 
 ---
 
-## CURRENT STATE OF KNOWLEDGE (summary refreshed 2026-12-02 14:16; the 2026-12-01 summary and the 10-31 consolidation retained below)
+## CURRENT STATE OF KNOWLEDGE (summary refreshed 2026-12-02 21:55; the 2026-12-01 summary and the 10-31 consolidation retained below)
 
 This section is the living summary; it supersedes the older top matter for *current* state.
 The full chronological history is preserved below.
 
-### 2026-12-02 (14:16) — THE WHOLE USED STORAGE AREA IS ON DISK (EDEK_PVC INCLUDED); 33–35 ns FLIP WHERE 36 ns NO LONGER DOES (newest)
+### 2026-12-02 (21:55) — THREE CHIPS CRACKED (3, 4, 5): THE PIN OPENS EACH STORAGE ONCE THE UID IS HASHED WITH ITS WORDS REVERSED — THAT ORDER WAS THE CAUSE OF EVERY "PIN NOT FOUND" TODAY (newest)
+**The cause (MEASURED in the firmware binaries):** the firmware hashes `SHA256(UID ‖ OTP block 3)` with the UID's
+three words in the order ST's `desig_get_unique_id()` stores them — `0x1FFF7A18` word first, then `0x1FFF7A14`, then
+`0x1FFF7A10` (official 1.14.1 at 0x0804FAE0; chip 4's firmware has the same code at 0x0804F9D8).  A block read at
+`0x1FFF7A00` starts with the `0x1FFF7A10` word; every tool hashed that dump order.  The KDF itself was right all
+along (new scheme: PBKDF2 20000, zero IV; old scheme: two blocks of 10000) — read instruction for instruction out
+of chip 4's firmware and the official image.  Details: the 21:05–21:25 entry.
+**Chip 4** (RDP level 0, read over SWD 19:41–19:43): the PIN the owner stated (6 places) OPENS the storage
+(20000 iterations, zero IV); 5 entries decrypted, the 24-word mnemonic's BIP39 checksum is valid.
+`chips/chip-4/CRACKED.txt`.  Its earlier "not found" (1,195,740 tries) used the wrong salt order.
+**Chip 3** (the level-1 chip; storage, OTP block 3 and UID read by the stage-2 glitch, 14:11–15:45): the second
+session's PIN pattern `<redacted>` OPENS the storage at one of its 100 completions (20000 iterations, zero IV);
+4 entries decrypted, the 24-word mnemonic's BIP39 checksum is valid.  `chips/chip-t3/CRACKED.txt`.  The glitch reads
+of UID and OTP block 3 were byte-exact after all — nothing needed re-reading.  **The stage-2 method is proven end to
+end on this chip: glitch → storage + UID + OTP → PIN → mnemonic.**
+**Chip 5** (21:46–21:52; RDP level 0, read over SWD, no glitch; bootloader and firmware byte-identical to chip 4's):
+PIN found by brute force in 157 s (5 places, KDF v5, corrected rule); 24-word mnemonic, BIP39 checksum valid.
+`chips/chip-5/CRACKED.txt`.  → three of three real storages opened with the corrected rule (owner's PIN, a PIN
+pattern, brute force).
+**Corrected tools (all pass a known-answer test built with the right order):** `decrypt_storage.py` (`--uid` = the
+12 bytes as dumped; new `hw_salt_from_dump`), `crack_brute.py`, `kdf_variant_sweep.py`, `pin_try_variants.py`
+(new: one known PIN against ~40 variants in seconds), `pin-finder` (`--uid-dump-order`).  Runbook §4 and its trap list.
+**Real device:** still at RDP2; it uses the same library (firmware 1.13.1), so the corrected tools apply unchanged
+once its storage, UID and OTP block 3 are read.  Open step: RDP2 → the level-1 state has no controlled recipe.
+**Stage-2 recipe (unchanged):** NRST + fresh 0x7F before every shot; 33–35 ns (REPEAT 6 at 181.8 / 166.67 MHz), enable_only,
+hp + lp, 180.0–181.75 µs after the UART trigger edge; about 1 clean flip per 280 shots; one flip = one 256-byte block.
+Never 42 ns; `opt_check.py` after every firing stage; `S2_STOP_BARE=1`.
+**Chip 4's images (still true, not the cause):** bootloader "1.12.2" = a non-production build of the v1.14.1 tree's
+bootloader; firmware "1.14.1" declares 974,276 bytes of code and is cut off by the end of the 512 KB flash; its
+storage records two firmware hashes that match no published Trezor One image.
+
+### 2026-12-02 (14:16) — THE WHOLE USED STORAGE AREA IS ON DISK (EDEK_PVC INCLUDED); 33–35 ns FLIP WHERE 36 ns NO LONGER DOES
 **Dump:** storage 0x08008000..0x080084CF contiguous; the item chain ends at +0x3F4 = free space; EDEK_PVC (60
 bytes) at +0x3AC, STORAGE_TAG at +0x350, PIN_LOGS (verified by the firmware's rules), WIPE_CODE_DATA. Plus the
 bootloader vector table at 0x08000000. 12 clean flips today.
@@ -9224,6 +9255,10 @@ RUN 11 (14:14:20-, glitch-results/2026-12-02_bl_glitch11.log): 33 ns (clkgen 181
 
 ## 2026-12-02 (14:34) — UID captured; hardware_salt complete; PIN-crack inputs assembled
 
+> -> CORRECTED 2026-12-02 21:25: the hardware salt in this entry was computed with the UID's three words in MEMORY order.
+> The firmware hashes them reversed (the 0x1FFF7A18 word first; see the 21:05-21:25 entry).  With that order the PIN matches
+> and the storage opens - the reads were byte-exact and the PIN was right all along.
+
 **Milestone:** the last missing KDF input, the device UID, was glitch-read. Re-ran bl_glitch_read.py
 in the OTP-landing regime (clkgen 181.8 MHz, 180.0-181.75 us, REPEAT 6) with 0x1FFF7A00 first in the
 plan and S2_PLAN_TRIES raised 2->30 (the default 2 had abandoned this block earlier). Landed shot 184,
@@ -9254,6 +9289,10 @@ PIN_ITER_COUNT=20000; verify by ChaCha20-Poly1305 decrypt of EDEK, compare first
 
 ## 2026-12-02 (15:xx) — PIN-crack pipeline validated against source; no match yet on partial PIN
 
+> -> CORRECTED 2026-12-02 21:25: the hardware salt in this entry was computed with the UID's three words in MEMORY order.
+> The firmware hashes them reversed (the 0x1FFF7A18 word first; see the 21:05-21:25 entry).  With that order the PIN matches
+> and the storage opens - the reads were byte-exact and the PIN was right all along.
+
 Built the offline crack path on committed tools (no inline): bl_norcow_parse.py (parses the
 assembled storage image; found active EDEK_PVC key 0x0002 @0x080083AC, 60 B) + decrypt_storage.py
 (fixed: reuse bl_norcow_parse.walk for the F2 ALIGN=4 norcow; added version-aware KDF, --kdf
@@ -9271,8 +9310,8 @@ Verified ALL crypto assumptions against reference/ firmware source (measure-don'
 
 Test chip is a known 10-digit PIN (owner). Partial-PIN runs on storage_s2_assembled.bin with
 UID=<redacted-uid>, OTP(block3)=<redacted-otp>:
-  - mask 48?6??2?5? (5 unknown): no match (killed/mooted - 10-digit).
-  - mask 4836812?5? (2 unknown, pos 8 & 10): NO MATCH across all 81 (1-9) AND all 100 (0-9)
+  - mask <redacted> (5 unknown): no match (killed/mooted - 10-digit).
+  - mask <redacted> (2 unknown, pos 8 & 10): NO MATCH across all 81 (1-9) AND all 100 (0-9)
     completions, under BOTH v4 and v5. Exhaustive for the 2 unknowns => NOT a search-space issue.
 
 => Cause is upstream: either a misremembered known digit OR a byte error in a SINGLE-LANDING input.
@@ -9282,6 +9321,10 @@ UID=<redacted-uid>, OTP(block3)=<redacted-otp>:
    no secret); if it fails, re-read OTP (0x1FFF7800) + EDEK_PVC block (0x080082E0) for a 2nd witness.
 
 ## 2026-12-02 (15:xx) — re-read FAILED + option-byte WRITE event (RDP intact); pivot to software KDF check
+
+> -> CORRECTED 2026-12-02 21:25: the hardware salt in this entry was computed with the UID's three words in MEMORY order.
+> The firmware hashes them reversed (the 0x1FFF7A18 word first; see the 21:05-21:25 entry).  With that order the PIN matches
+> and the storage opens - the reads were byte-exact and the PIN was right all along.
 
 Re-read run (S2_PLAN=0x080082E0,0x1FFF7800,0x1FFF7A00, 181.8MHz/180-181.75us, STOP_BARE=1):
 captured 0 of 3 (597 shots, 0 data, 22 dead / 22 resync - a flaky pass), then ended on a
@@ -9332,6 +9375,10 @@ then multi-read majority vote of the 3 blocks. Keep S2_STOP_BARE=1.
 
 ## 2026-12-02 (15:50) — ALL crack inputs verified read-stable; failure now isolated to the PIN
 
+> -> CORRECTED 2026-12-02 21:25: the hardware salt in this entry was computed with the UID's three words in MEMORY order.
+> The firmware hashes them reversed (the 0x1FFF7A18 word first; see the 21:05-21:25 entry).  With that order the PIN matches
+> and the storage opens - the reads were byte-exact and the PIN was right all along.
+
 Redundant reads (2 independent glitch landings each) are BYTE-IDENTICAL:
   - 0x080082E0 (storage_salt+ekeys): 14:01 == 15:39  -> good
   - 0x1FFF7800 (OTP, randomness @0x60): 14:16 == 15:42 -> good
@@ -9358,6 +9405,10 @@ If no -> stated PIN wrong; brute the real space (GPU cracker, inputs now trusted
 
 ## 2026-12-02 (16:45) — ENTIRE decrypt VALIDATED against the actual 1.13.1 firmware code
 
+> -> CORRECTED 2026-12-02 21:25: the hardware salt in this entry was computed with the UID's three words in MEMORY order.
+> The firmware hashes them reversed (the 0x1FFF7A18 word first; see the 21:05-21:25 entry).  With that order the PIN matches
+> and the storage opens - the reads were byte-exact and the PIN was right all along.
+
 Built the real firmware storage into libtrezor-storage.so from
 trezor-firmware-legacy-v1.13.1/storage/tests/c (actual storage.c, norcow.c, pbkdf2/chacha/poly
 from crypto/), FLASH_BLOCK_WORDS=1 (F2's 4-byte norcow alignment), NORCOW_VERSION=5, magic NRC2.
@@ -9377,3 +9428,475 @@ LOGICAL CLOSURE on the stuck crack:
   all VINDICATED. The remaining fault is the PIN itself: wrong digits, wrong length, or the PIN/seed
   the owner has belongs to a DIFFERENT device than the socketed chip. Confirm the PIN actually
   unlocks THIS chip, or brute the real space (inputs trusted) with the GPU cracker.
+
+
+## 2026-12-02 (19:33-19:40) - OWNER HAS "TREZOR CHIP 4" AND ASKS WHETHER THE RUNBOOK IS RIGHT; RUNBOOK CORRECTED AGAINST THE DAY'S RECORD; RIG IS OFF THE USB BUS
+CONTEXT: this session fired 10:48-14:23 (see above); a second session continued 14:34-19:31 (its entries 15:xx,
+  15:35, 15:50, 16:45: UID read at 14:34 and again 15:44, OTP again 15:42, 0x080082E0 again 15:39 - all
+  byte-identical; offline crack pipeline validated against the built 1.13.1 firmware; the stated PIN does not
+  match; all 18 pieces archived to chips/chip-t3/dumps/2026-12-02_uart_readmem_glitch/ and REMOVED from
+  glitch-results/, so the working folder is empty for the next chip).
+OWNER (19:3x): "i have a new chip 'trezor chip 4' ready to run through the same steps - check the RUNBOOK is
+  this the correct steps. can we start?"
+docs/RUNBOOK_uart_readmem_glitch.md (written by the second session, 19:31) READ IN FULL and corrected:
+  1. THE STATE OF THE CHIP IS THE FIRST QUESTION.  The runbook presupposes "behavioral RDP1".  A chip as it
+     comes from a locked Trezor is at RDP2 (RDP byte 0xCC): debug port and system bootloader disabled, nothing
+     in the runbook can run.  The test chip reached the level-1 state through an UNCONTROLLED event on
+     2026-12-01 22:11; there is no recipe for that step.  Added as step 2 of a new "Order of operations"
+     table and to §0.
+  2. THE PULSE-LENGTH SCAN WAS MISSING (the main lesson of this session): added as step 5 and §1.4, with the
+     day's numbers, and the tool storage-sim/bl_length_scan.sh (30-39 ns, 300 shots each, opt_check between).
+  3. "Meter pins 60 & 28" replaced by the functional proof: the bootloader answering 0x7F -> 0x79 needs both
+     boot pins at the chip (bl_plain.py).
+  4. "bl_window_check.py = locate sweep" corrected: it is the no-glitch UART timing check (pair end 181.9 us).
+  5. The "hot sub-window / count-stage instant" paragraph removed: wrong (those lines were complete reads
+     rejected for a checksum byte this ROM never sends).  "Any ACK = the check was passed" written instead.
+  6. 42 ns forbidden, stated in the warning and the table (9 bare-ACK events in ~300 shots).
+  7. FTDI wording corrected (its copies were complete and agreed); one flip = one block; zones in us;
+     PLAN_TRIES; the "driving the read loop" gotcha removed by fixing the script (the plan now runs before a
+     covered set ends the run); opt_check after EVERY stage, comparing the whole register.
+  8. Added the day's bench traps and the STORAGE_UPGRADED flag: the test chip's value 5a 96 a5 3c =
+     0x3CA5965A = FALSE_WORD (the second session's correction of my "sectrue" is right; TRUE_WORD is
+     0xC35A69A5) -> keep --kdf both.
+  Verified in the 1.13.1 source while reviewing: PIN_ITER_COUNT 20000 on the MCU build (1 with Optiga);
+  NORCOW_VERSION 5 (6 in the 1.14.1 tree).
+SCRIPTS: bl_glitch_read.py - the loop stops only when the set is covered AND the plan is used up (19:35);
+  only a reply that begins with 0x79 is a flip, other refused replies are logged as "dirty reply" (14:23);
+  bl_run_tally.py counts them; bl_length_scan.sh new (19:35).
+RIG AT 19:34 AND 19:40: NOTHING on the USB bus - no ChipWhisperer, FTDI, analyzer, ST-Link or Pico (the hub is
+  unplugged or unpowered).  Nothing can be measured or fired until it is connected.
+NEXT for chip 4 (the owner's go is given: "can we start?"): the order-of-operations table of the runbook,
+  starting with opt_check.py; stop at step 2 if the chip is at real RDP2 and tell the owner.
+
+
+## 2026-12-02 (19:40-19:45) - RIG BACK ON THE BUS; CHIP 4 IS AT RDP LEVEL 0 (UNPROTECTED): WHOLE FLASH READ OVER SWD IN 5 s, NO GLITCH; BOOT PINS BOTH REACH IT
+RIG (19:40:32): the owner connected the hub: ChipWhisperer 2b3e:ace2 (/dev/ttyACM0), ST-Link, FTDI (/dev/ttyUSB0),
+  Saleae analyzer, Pico (/dev/ttyACM1) - all on bus 003, device numbers 117-121.
+OWNER (19:38): "chip in the socket where we left chip 3 .. no change. boot0 / 1 are on the pico. crowbar on vcap,
+  CW/IO4-nrst, CW/1+2 are on the UART RX/TX <-> FTDI and scope probe off vcap"; (19:43) "check the boot pins";
+  (19:43) "if its RDP0 then we can read the memory right now".
+CHIP 4, MEASURED OVER SWD (opt_check.py 19:40:46; chip_look.py 19:41:48; boot_pin_check.py 19:43:04; swd_dump.py
+  19:43:43):
+  FLASH_OPTCR 0x0FFFAAED: RDP byte 0xAA = LEVEL 0 (unprotected); no write protection.
+  DBGMCU_IDCODE 0x203F6411: STM32F205, REV_ID 0x203F (chip 3 read 0x200F6411 - a different chip).
+  Boot pins, each row read from the chip's own MEMMODE register after its own power-on:
+    BOOT0 1 / BOOT1 1 -> row 3 (SRAM), pin 28 reads 1;  BOOT0 1 / BOOT1 0 -> row 1 (system memory), pin 28 reads 0;
+    BOOT0 0 / BOOT1 0 -> row 0 (flash), pin 28 reads 0.  And with no debugger: the chip's own bootloader
+    answers 0x7F -> 0x79 on a fresh power-on with BOOT0 high / BOOT1 low.  => both Pico lines reach chip 4.
+  Flash (512 KB read in 4.9 s; sha256 ce44b099804dd88917acb1403957be2a0fa443aa8483fe85c8b1776b9570c962):
+    sectors 0-1 (bootloader): 15,990 and 15,905 bytes not FF; vector table SP 0x2001FFF8, Reset 0x0800018F,
+      NMI 0x08002329, HardFault 0x08002369, SVCall 0x080001F9, SysTick 0x0800275D (a stock Trezor One
+      bootloader, another build than chip 3's).
+    sector 2 (storage A): NORCOW "NRC2", storage version 6; 1301 bytes not FF, +0x000..+0x51F; item chain ends
+      at +0x520 (free space).  sector 3 (storage B): blank.  Both read twice: IDENTICAL.
+    sector 4: firmware header "TRZF"; sectors 4-7 (firmware) 64,612 + 128,935 + 129,364 + 130,183 bytes not FF.
+  Storage items (chip4_parse.py): deleted 16, deleted 32, UNAUTH_VERSION = 6, STORAGE_UPGRADED 5a 96 a5 3c
+    (FALSE_WORD), deleted 132, deleted 20, deleted 16, VERSION 32, PIN_LOGS 132, WIPE_CODE_DATA 20, deleted 60,
+    PIN_NOT_SET 0 (a PIN is set), 0x8100 12, 0x0101 32, deleted 16/32/16, 0x8105 1, 0xC109 12, 0x0102 177
+    (the encrypted mnemonic), deleted 16, 0x8111 132, 0x810E 1, 0x0112 32 (new in v6), deleted 29/16/29,
+    STORAGE_TAG 16, 0x0107 29, 0x010B 29, EDEK_PVC 60 at +0x4E0.
+  PIN log (bl_pinlog_check's rules): guard key passes; 30 of 32 log words untouched; 9 entries recorded, 0 fails.
+  OTP: block 3 = 32 bytes of randomness (written by the firmware's first boot); all other blocks blank.
+  UID 12 bytes read; option bytes at 0x1FFFC000: ff aa 00 55 ff aa 00 55 .. (RDP 0xAA).
+  => chip 4 is a Trezor One board's chip (bootloader + firmware + v6 storage + OTP written) that is NOT
+     protected.  Nothing was glitched.  All crack inputs are on disk under chips/chip-4/:
+     flash_08000000_512KB.bin, otp_1FFF7800.bin, uid_1FFF7A10.bin, optbytes_1FFFC000.bin, look/.
+NOT A REHEARSAL OF THE GLITCH: at level 0 the debugger and the bootloader read everything; the method of the
+  runbook (and the real device's problem, RDP2 -> readable) was not exercised.  For that a chip has to be in the
+  level-1 state (RDP byte 0xFF) - which no deliberate step produces yet.
+OFFLINE PIN SEARCH started 19:44:32 (crack_brute.py, new: decrypt_storage's KDF on 7 processes): lengths 1-6,
+  digits 1-9, KDF v5 then v4 = 1,195,740 tries; log chips/chip-4/crack_brute_1-6.log; the PIN is printed, the
+  mnemonic goes to chips/chip-4/CRACKED.txt.  Longer PINs need the GPU cracker (pin-finder/).
+  OWNER (19:47): "this is a <=6 digit pin no need to scan higher" -> chip 4 is there for the PIN recovery; the running
+  search (lengths 1-6) covers it.  Rate measured 19:48: 450-480 tries/s on 7 processes -> about 42 min for the
+  1,195,740 tries; 6-digit PINs are 531,441 of them and come last (lengths ascend).
+
+## 2026-12-02 (19:50-19:58) - IS CHIP 4 A GENUINE STM32F205?  EVERY DOCUMENTED SIGNATURE READ OVER SWD MATCHES; "CLONE REV_ID" WAS A GUESS
+
+> -> CORRECTED 2026-12-02 21:05: "a Trezor One board's chip (bootloader + firmware + v6 storage)" was said too early - chip 4's bootloader and
+> firmware are non-official builds (see the 20:30-21:05 entry).  The register evidence about the part itself stands.
+OWNER: "if the chip in the qfp a legit st32f205?"
+MEASURED on chip 4 (read-only, SWD, RDP level 0):
+  DBGMCU_IDCODE 0x203F6411: DEV_ID 0x411; REV_ID 0x203F.  RM0033 Rev 10, section 32.6.1 lists it: "0x203F = Revision
+    4 or 5" (0x1000 A, 0x1001 Z, 0x2000 B, 0x2001 Y, 0x2003 X, 0x2007 1, 0x200F V, 0x201F 2 or 3, 0x203F 4 or 5).
+    Chip 3 read 0x200F = "Revision V" - also a listed code.  So both are documented ST revision codes on
+    different silicon revisions; the "clone REV_ID 0x200F/0x203F" in chips/chip-t3/dumps/.../EXTRACTED.md (second
+    session) has no basis in the manual.
+  Flash size register 0x1FFF7A22 = 0x0200 -> 512 KB (STM32F205RE).
+  CPUID 0x412FC230: ARM, Cortex-M3 r2p0.
+  System memory 0x1FFF0000: SP 0x20001000, reset 0x1FFF3DE5 - ST's ROM bootloader (the layout of the ROM dump of
+    00:01).  Over UART: Get -> 79 0b 31 00 01 02 11 21 31 44 63 73 82 92 79 (bootloader v3.1, AN3155's eleven
+    commands), Get ID -> 0x0411, Read Memory answers with data (no glitch at level 0).  Same answers as chip 3.
+  UID (12 bytes) and the factory calibration words at 0x1FFF7A24.. are programmed (not FF / 00).
+  WHAT IT IS NOT PROOF OF: registers can be copied.  The remaining evidence is the package marking (ST logo,
+    part number STM32F205RET6, date and lot code).
+  THE DEVICE IT CAME FROM: Trezor One bootloader + Trezor firmware + storage v6 with a PIN + OTP block 3 written,
+    but RDP LEVEL 0.  Neither the 1.13.1 nor the 1.14.1 firmware or bootloader sets readout protection (no RDP /
+    option-byte code in those trees) - a factory-built Trezor is locked to level 2 by production.  So this chip was
+    programmed without the factory lock, or was unlocked and re-programmed.  It is not a retail device as shipped.
+  Get Version on this ROM returns constants (0x31 0x00 0x00): the "RDP byte 0x00" in bl_plain's line is that
+    constant, not a reading.
+
+## 2026-12-02 (20:30-21:05) - CHIP 4: NO PIN OF 1-6 PLACES OPENS ITS STORAGE UNDER THE STOCK RULES; THE SEARCH TOOLS RE-CHECKED WITH KNOWN ANSWERS; CHIP 4's BOOTLOADER AND FIRMWARE ARE NON-OFFICIAL BUILDS
+
+> -> SUPERSEDED 2026-12-02 21:25: the search of this entry hashed the UID words in memory order; with the firmware's (reversed) order the
+> owner's PIN opens chip 4.  The tooling checks and the firmware/bootloader analysis stand.  See the 21:05-21:25 entry.
+
+OWNER (19:47): "this is a <=6 digit pin no need to scan higher".  OWNER (20:4x): "whats added" (to the firmware).
+
+RESULT (crack_brute.py, 19:44:32 - 20:29:56; chips/chip-4/crack_brute_1-6.log): `[=] NOT FOUND: 1195740 tries in 2724 s`.
+  Covered: every PIN of 1-6 places over the digits 1-9 (597,870), each with KDF v5 (PBKDF2 20000, zero IV) and
+  v4 (PBKDF2 10000, 44 bytes); hardware salt SHA256(UID || OTP block 3) of chip 4 (both read twice over SWD, the
+  reads identical).  Rate 438-483 tries/s on 7 processes.
+  => MEASURED: under the stock firmware's rules and this chip's UID/OTP the PIN is not in that space.  It says
+     nothing about other rules (other hardware salt, other iteration count) - see the sweep below.
+
+TOOLING RE-CHECKED (a negative result is only as good as the tool that produced it):
+  - validate_against_firmware.py re-run 20:3x against both host builds of the firmware's own storage code
+    (1.13.1 library built 16:43, 1.14.1 library built 19:24): PASS on both - decrypt_storage.try_pin accepts the
+    PIN the firmware set and rejects a wrong one, and the recovered DEK opens a firmware-encrypted entry.
+  - crack_brute.py: the old pair storage.bin / known-answer.json no longer belong together (the EDEK item in the
+    file carries another storage salt than the file says, and the generator writes the 16-byte-block layout while
+    the walker is the bitwise one) - they cannot serve as a known answer any more; a search that "fails" on them
+    proves nothing.  Known answer made instead: an EDEK_PVC entry encrypted for a test PIN (<redacted>) with chip 4's
+    UID/OTP under KDF v5, written into a COPY of chip 4's sector (/tmp/kat_wrap/chip4_selfkat.bin): crack_brute.py
+    finds the PIN.  Its report stage then crashed on the 1-byte public item 0x8105 ("Nonce must be 8, 12 or 24
+    bytes") -> fixed: only entries of app 0x01-0x7F that are at least 28 bytes long are decrypted.  The chip-4
+    negative is not affected by that fault (no PIN was found, so the report stage never ran).
+  - New storage-sim/kdf_variant_sweep.py: alternative hardware salts (uid|otp3, uid|otp blank, zeros44, const3C44,
+    allFF44, otp3|uid) x iteration counts (1, 2, 10, 100, 1000, then 20000 / 10000) x structure (v5, v4); one
+    stage = the whole PIN space.  Self-tests: finds the known PIN under the right hypothesis ("uid|otp3", 20000,
+    v5); reports NOT FOUND under all 72 wrong ones on the same image (393,120 tries, 232 s).  Its FIRST version
+    took the authentication tag over the ciphertext instead of the plaintext and could never have hit - the
+    self-test caught it, a real run would have reported a clean negative.
+  - pin-finder-cpu (the pure C, single-thread build): measured slower than the Python search (it had not finished
+    6,570 candidates in 2 min) - an oracle, not a speed tool.  There is no GPU on this computer (nvidia-smi is
+    absent), so the GPU cracker of the second session is not available here.
+
+SWEEP RUNNING ON CHIP 4's STORAGE (offline; started 20:57 through livewrap.sh, i.e. in the live window; logs
+  chips/chip-4/kdf_sweep_1_lowcounts.log, _2_std_v5.log, _3_std_v4.log; 6 processes at nice 5; a stage is 597,870
+  PINs): (1) 1, 2, 10, 100, 1000 iterations x 6 salts x v5/v4 = 60 stages; (2) 20000 iterations, v5, for zeros44,
+  const3C44, uid|otp blank, allFF44, otp3|uid; (3) 10000 iterations, v4, for the same five.  Measured pace: 17-25 s
+  per stage at 1 iteration; about 23 min per stage at the stock count (PBKDF2 of 20000 iterations measured at
+  21 ms per call on one contended core).  First stages done 20:59: uid|otp3 and uid|otp blank at 1 iteration -
+  NOT FOUND.  A hit is printed in the live window and written to chips/chip-4/CRACKED.txt.
+
+CHIP 4's BOOTLOADER AND FIRMWARE ARE NOT OFFICIAL BUILDS  (OWNER: "whats added".  MEASURED on
+  chips/chip-4/flash_08000000_512KB.bin against the official Trezor One 1.14.1 images, sha256 19ba3873... regular
+  and 3c7b6c3c... bitcoin-only, taken 20:4x from the published location in data.trezor.io/firmware/t1b1/; the local
+  storage-sim/trezor-1.13.1.bin is byte-identical to the official 1.13.1 image.)
+  - Firmware header at 0x08010000: version 1.14.1; "fix version" bytes 01 0E 01 00 (official 00 0E 01 00; the
+    v1.14.1 source tree says 1.14.0); reset handler 0x0801A47B (official 0x0801A723); code length 974,276
+    (official regular 503,472; bitcoin-only 403,112).
+  - Nothing was "added" to the official image: 134 of 1,792 sampled 128-byte blocks of chip 4's firmware occur
+    anywhere in the official regular image (77 of them at the same offset; bitcoin-only: 135 / 76).  It is a
+    separate compile of the same family.
+  - Text: 2,644 strings (>= 6 characters) on chip 4; 2,902 in the official regular build; 2,394 bitcoin-only.
+    76 exist only on chip 4 - 71 are accidental printable runs inside code; the rest are five messages the
+    official 1.14.1 does not contain ("Storage failure", "Buffer error", "Invalid strength", "Failed to generate
+    mnemonic", "...          bytes"), the bech32 alphabet and two toolchain paths.  335 strings of the official
+    regular build are missing on chip 4.
+  - Compiler fingerprint: chip 4's image embeds /data/jenkins/workspace/GNU-toolchain/arm-13-2/src/newlib-cygwin/
+    (Arm GNU Toolchain 13.2.rel1); the official image embeds .../GNU-toolchain/arm-13/...; a test binary built with
+    THIS computer's arm-none-eabi-gcc 13.2.1 (package 15:13.2.rel1-2) carries no such path (its newlib was built
+    under /build/newlib-38V0JC/...) => chip 4's images were not built with this computer's compiler.
+  - Size: the firmware area 0x08010000-0x0807FFFF (458,752 bytes) is full to the last byte and 118 word-aligned
+    values in it are addresses at or beyond 0x08080000, the end of this chip's flash (5,167 point inside).
+    INFERRED: the image is cut off by the flash end and cannot run as it lies.
+  - Bootloader 0x08000000-0x08007FFF (32,768 bytes): version string "1.12.2"; 9.0 % byte equality with the official
+    1.12.1 (/home/tdaly/bootloader-t1b1-1.12.1.bin); it contains "Official firmware" and "Won't run on debug
+    device".  In the v1.14.1 source those two strings exist only inside `#if !PRODUCTION && !BOOTLOADER_QA &&
+    !DEBUG_T1_SIGNATURES` (legacy/bootloader/bootloader.c lines 163-167; version.h there is 1.12.2) => a
+    non-production build of that tree's bootloader.  Chip 2's bootloader, by contrast, is the official 1.12.1 and
+    chip 2's firmware the official 1.13.1 (code length 504,068).
+  - Storage side: item 0x8111 holds two firmware-image hash records (version 1, 32 bytes each) and one empty slot.
+    Neither hash equals any of the 63 published Trezor One firmware fingerprints and bootloader hashes, nor the
+    official 1.13.1 / 1.14.1 files under four hash conventions, nor anything on chip 2 or chip 4 => the device that
+    created this storage ran non-official firmware.
+  - No copy of chip 4's EDEK_PVC, UUID, mnemonic or PIN_LOGS item exists in any other file under the repo or /tmp
+    (11,749 files searched): its storage was not taken from a file on this disk.
+  - Earlier statements to correct: my 19:50 note called chip 4 "a Trezor One board's chip (bootloader + firmware +
+    v6 storage ...)"; the "STORAGE_UPGRADED = FALSE_WORD" there is the normal state (storage.c: any other value in
+    normal operation is treated as an attack and wipes the storage).  The "0xFFFF bootloader-ID" of the second
+    session's ROM-dump note is a different subject (the system ROM).
+
+WHAT IS NOT KNOWN (neither measured nor inferable from here):
+  - who built these images and how chip 4 was prepared.  The second session's notes record a part with this
+    revision (REV_ID 0x203F) and this option register with flash word 0 = 0xFFFFFFFF ("blank") at the time of the
+    ROM dump; whether that is this physical chip is not recorded (no UID in that note).
+  - whether the storage was created on this chip - then a PIN longer than 6 places, or one containing 0, would
+    explain the negative - or came from another device, in which case its keys are bound to that device's UID/OTP
+    and no search with chip 4's UID/OTP can succeed.  The sweep covers only the fixed-entropy cases of that.
+  ASKED BACK (21:0x): how chip 4 was prepared, and which PIN was expected on it.
+
+## 2026-12-02 (21:05-21:25) - *** THE CAUSE OF EVERY "PIN NOT FOUND" TODAY: THE FIRMWARE HASHES THE UID WITH ITS THREE WORDS REVERSED. WITH THAT ORDER THE OWNER'S PIN OPENS CHIP 4 AND CHIP 3 - BOTH MNEMONICS RECOVERED ***
+
+OWNER (21:0x), asked which PIN chip 4 should have: a 6-place PIN (digits 1-9; in the chat, and in
+chips/chip-4/CRACKED.txt - not repeated here).  It lies inside the space searched 19:44-20:30, so under the rule
+that search used it did not open the storage.
+
+HOW IT WAS FOUND:
+  1. The stated PIN against every derivation variant I could construct - 13 hardware-salt shapes x 4 salt orders x
+     16 iteration counts (1 ... 100000) x 2 structures, plus chip 3's UID/OTP as the hardware values: 1,960 tests,
+     no hit.  So neither the PIN nor the iteration count nor the salt order was the fault.
+  2. Read chip 4's firmware itself (arm-none-eabi-objdump; the storage code located through its error strings
+     "no EDEK", "guard key check", "PIN logs update", "storage version check", which exist in both images) and
+     compared it with the official 1.14.1 image:
+       - decrypt_dek (chip 4 0x08048BEC / official 0x08048C94): instruction for instruction the same.  Entry key
+         0x0002, length 60; kek and keiv zeroed (32 bytes each); lock version compared with 5; old scheme = PBKDF2
+         block 1 and block 2, each 5 x 2000 iterations, over a 36-byte salt (32 hardware + 4 storage; 68 with the
+         external salt).  Only the source line number of the fault call differs (1099 vs 1094).
+       - the new scheme's stretch function (0x080479CC / 0x080479F4): the same - PBKDF2-HMAC-SHA256, one block,
+         10 x 2000 = 20000 iterations, over hardware_salt(32) | storage_salt(4) [| ext_salt(32)].
+       - storage_init (0x08048E78 / 0x08048F20): hardware_salt = SHA-256(salt[0..salt_len]), buffer and length
+         handed in by the firmware.
+       - desig_get_unique_id (0x0804F9D8 / 0x0804FAE0), identical in both:
+             ldr r3, =0x1FFF7000 ; ldr r2, [r3, #0xA18] ; str r2, [r0]
+             ldr r2, [r3, #0xA14] ; str r2, [r0, #4] ; ldr r3, [r3, #0xA10] ; str r3, [r0, #8] ; bx lr
+         => UID[0] = the word at 0x1FFF7A18, UID[1] = 0x1FFF7A14, UID[2] = 0x1FFF7A10: the three words are stored
+         from the TOP address down.  Neither image contains 0x1FFF7A10 as an immediate or literal; this is the
+         only place the UID is read.
+  3. So the firmware hashes SHA256( UID(0x1FFF7A18, 0x1FFF7A14, 0x1FFF7A10) | OTP block 3 ), and every tool
+     hashed SHA256( UID(0x1FFF7A10, 0x1FFF7A14, 0x1FFF7A18) | OTP block 3 ) - the order of a memory dump.
+     The firmware source says only `desig_get_unique_id((uint32_t *)HW_ENTROPY_DATA)`; the order lives inside
+     ST's library, which is not in the local trees.  Reading the source was not enough - the binary had to be read.
+
+TESTS (MEASURED):
+  - Chip 4's storage + the owner's PIN with the three words reversed: OPEN (20000 iterations, zero IV).  5 entries
+    decrypted: 0x0101 (4 B), 0x0102 (149 B = 24 words), 0x0107, 0x010B, 0x0112.
+  - Chip 3's storage (chips/chip-t3/dumps/2026-12-02_uart_readmem_glitch/storage_s2_assembled.bin; UID and OTP
+    block 3 from the second reads of 15:42 / 15:44, identical to the first reads) + the second session's pattern
+    `<redacted>` (100 completions over 0-9): OPEN at the 80th completion (20000 iterations, zero IV).  4 entries
+    decrypted: 0x0101 (4 B), 0x0102 (152 B = 24 words), 0x0107, 0x010B.
+  - Both mnemonics: 24 words, every word in the BIP39 list, checksum valid - a check independent of the PIN check.
+  - Both PINs through the corrected decrypt_storage.py: "PIN FOUND", entry 0x0102 decrypted.
+  - Files: chips/chip-4/CRACKED.txt, chips/chip-t3/CRACKED.txt (mode 0600; the words are not printed in any log
+    or document).  .gitignore now excludes storage-sim/chips/*/CRACKED.txt and the two chip workspaces - until
+    21:10 both workspaces were untracked but NOT ignored.
+
+WHAT THIS EXPLAINS: every negative of the day.  Chip 3: "no match yet on partial PIN" (15:xx), "the stated PINs
+  do not decrypt", the 9-place GPU sweep - all with the dump order.  Chip 4: 1,195,740 tries, and my 60-stage
+  sweep of other salts and iteration counts (stopped 21:13 at stage 47, all NOT FOUND - it could not have hit).
+  The data was right throughout: the stage-2 glitch reads of chip 3's UID and OTP block 3 are byte-exact, which
+  is now proven by the storage opening with them.  => The stage-2 method is complete on chip 3: glitch -> storage,
+  UID, OTP block 3 -> PIN -> mnemonic.
+
+FIXED IN THE TOOLS (each passes a known-answer test on an image built with the corrected rule; a test PIN):
+  - decrypt_storage.py: new hw_salt_from_dump(uid, otp3) reverses the words; --uid is now "the 12 bytes as read
+    from 0x1FFF7A10"; --uid-firmware-order for hex that is already reversed.
+  - crack_brute.py, kdf_variant_sweep.py, pin_try_variants.py (new: one known PIN against about 40 salt / order /
+    iteration / structure variants in 45 s) use it.
+  - pin-finder (C): new flag --uid-dump-order; the default is unchanged so its self-test vectors stay valid.
+    Regression on the CPU build: with the flag the test PIN is found, without it not.  README: "UID word order".
+  - crack_diagnose.py, kdf_sweep.py, salt_sweep.py (second session's tools): they hash --uid as given; a note in
+    each docstring says to pass the firmware order.
+  - validate_against_firmware.py cannot catch this class of fault: it hands the salt to the library itself.  It
+    proves the KDF, not how the firmware composes the salt (said in the runbook now).
+  - Runbook: §4 rewritten around the corrected rule; trap "the UID is hashed in reversed word order" added.
+
+CORRECTIONS to my 20:30-21:05 entry: (1) "the PIN is not in that space" was wrong - the search hashed a wrong
+  hardware salt.  (2) "pin-finder-cpu slower than the Python search" was measured while nine other processes ran;
+  idle it does about 90 candidates/s on one core (81 in 0.7-1.0 s).  (3) The analysis of chip 4's images stands
+  (non-official builds, firmware cut off by the flash end) - it had nothing to do with the negative.
+
+FOR THE REAL DEVICE (RDP2, firmware 1.13.1): same library, same word order (the 1.14.1 image and the source of
+  both trees agree; chip 3's v5 storage opened with it).  When its storage, UID and OTP block 3 have been read,
+  the corrected tools apply unchanged.  The open step remains RDP2 -> the level-1 state, which has no controlled
+  recipe.
+
+## 2026-12-02 (~21:45) chip-2 re-dump/wipe attempt — DROPPED (no wallet; UART dead after swap)
+chip-2 (clone REV_ID 0x200F, RDP1, FW 1.12.1) socketed for re-dump/wipe. Outcome: abandoned at owner's call.
+- Nov-3 RDP0 fulldump already on file: storage sectors 0x08008000/0x0800C000 are 100% 0xFF → NO wallet ever
+  provisioned. Nothing to recover.
+- SWD works (identify ok) but can't wipe this clone: set_rdp0.py SWD RDP-downgrade is a silent NO-OP (wrote
+  RDP=0xAA+OPTSTRT, RDP byte stayed 0xFF, OPTCR 0x0FFFFFEC, no mass-erase) — same clone quirk as chip-3.
+- The only wipe path on a clone (bootloader Readout Unprotect 0x92 → RDP1→RDP0+mass-erase) needs the UART
+  bootloader, which is UNREACHABLE on chip-2: SWD confirms it DOES enter the ROM bootloader (boot row 1,
+  BOOT1 low, reproducible) and FTDI /dev/ttyUSB0 is fine, but it never answers 0x7F→0x79 (bl_glitch_read,
+  uart_rdp0_test both: "SYN FAIL"). Fault isolated to the FTDI↔chip PA9/PA10 link (chip-2-specific; same
+  wiring dumped chip-3). Boot pins (Pico) VERIFIED reaching the chip via SWD; UART pads did not seat after swap.
+- RULE reconfirmed: at RDP1 on these clones there is no software-only wipe — SWD option-writes no-op, and RDP1
+  blocks flash from both debug and SRAM-booted code, so the UART bootloader is the sole path.
+
+## 2026-12-02 (21:46-21:53) - CHIP 5 ("TREZOR CHIP 5", OWNER 21:46: "lets do the run book for uart"): RDP LEVEL 0 - READ OVER SWD WITHOUT ANY GLITCH; THE UART-GLITCH STEPS DO NOT APPLY; PIN SEARCH RUNNING
+
+RUNBOOK STEPS (docs/RUNBOOK_uart_readmem_glitch.md, order of operations), all read-only:
+  1. Rig on the bus (lsusb, 21:46): CW-Lite 2b3e:ace2, FTDI FT232 0403:6001, Saleae Logic 0925:3881, ST-LINK/V2
+     0483:3748, Pico 2e8a:000a - all five, re-enumerated at 21:46.  No other rig process was running.
+  2. State of the chip: opt_check.py at 21:47: "[!] SWD does not attach at power-on in the flash row".  Not the chip:
+     bl_plain.py attached in the bootloader row a minute later, and a second opt_check.py at 21:49 attached in the
+     flash row too (one-off after the swap).  FLASH_OPTCR 0x0FFFAAED = RDP byte 0xAA = RDP LEVEL 0; nWRP 0x000;
+     DBGMCU_IDCODE 0x203F6411 (REV_ID 0x203F, as chip 4); UID, OTP, option bytes and flash all readable by the debugger.
+  3. Bootloader reachable (bl_plain.py, 21:47): 0x7F -> 0x79 at a plain power-on with BOOT0 high / BOOT1 low;
+     Get -> 79 0b 31 00 01 02 11 21 31 44 63 73 82 92 79; Get ID -> 0x0411; Read Memory 0x08000000, 4 bytes,
+     NO glitch -> ACK + data.  (The "RDP byte 0x00" of the Get Version line is the ROM's constant, not a reading.)
+  4-7. NOT RUN: window check, length scan, glitch dump, second pass.  At level 0 nothing is protected; firing at
+     this chip could only change its option bytes (about once per 19,000 shots on 2026-12-02).  No glitch fired.
+     (The runbook's step 2 passes for RDP byte 0xFF and stops on 0xCC; it does not say what to do on 0xAA - added
+     below.)
+  Read-out instead (swd_dump.py, 21:48, 5 s): flash_08000000_512KB.bin (sha256 77610a49...), otp_1FFF7800.bin,
+     uid_1FFF7A10.bin, optbytes_1FFFC000.bin under chips/chip-5/; both storage sectors read a second time: IDENTICAL.
+CHIP 5, MEASURED: bootloader sectors 0-1 and firmware sectors 4-7 BYTE-IDENTICAL to chip 4's (the non-official
+  "1.12.2" bootloader and the truncated "1.14.1" firmware, 974,276 bytes declared).  Storage A 0x08008000: NORCOW v6,
+  2,085 bytes used to +0x853, PIN set (PIN_NOT_SET = 0); the same item set as chip 4 plus a label item 0x8104
+  (8 ASCII bytes) and a 1024-byte item 0x8106; EDEK_PVC at +0x404.  Storage B blank.  OTP: block 3 written only.
+  => chips 4 and 5 come from the same image (same vendor / same preparation), each with its own storage.
+PIN: not stated by the owner yet.  Chip 4's PIN and chip 3's PIN do not open it (pin_try_variants.py: 2,000
+  derivation variants each, no hit).  Search started 21:50 (crack_brute.py, corrected UID word order, KDF v5, all
+  PINs of 1-6 places over 1-9 = 597,870 tries, 7 processes, in the live window): 475 tries/s measured at the first
+  20,000 -> about 20 min.  Log chips/chip-5/crack_brute_1-6_v5.log.
+OWNER (21:51): "show in the dump chain window" -> the live window raised to the front; a status block with the steps
+  above was written into live.log, and the search's progress lines (every 20,000 tries) are mirrored into it.
+RUNBOOK GAP (to fix): step 2 has no row for RDP byte 0xAA.  It should say: level 0 -> no glitch; dump over SWD with
+  swd_dump.py in the bootloader row, then step 9.
+
+## 2026-12-02 (~22:00) chip-4 counterfeit CONFIRMED by Trezor Suite (owner report)
+Independent confirmation of the clone/counterfeit conclusion: the owner plugged chip-4 into a genuine
+Trezor host and **Trezor Suite flagged the device as not genuine ("odd") and told them to contact
+Trezor support.** Its firmware was slightly different from stock 1.14.1 (non-official build). This
+corroborates our hardware signals (REV_ID 0x200F, RDP0 out of the box with a provisioned wallet,
+SWD option-writes no-op, memory_protect() RDP2 never applied). Recorded in chips/chip-4/EXTRACTED.md.
+Implication unchanged: these clones give no readout protection; any seed on them is compromised.
+
+## 2026-12-02 (21:52-21:58) - CHIP 5 CRACKED: PIN FOUND IN 157 s; AND THE LIVE WINDOW HAD BEEN DEAD ALL EVENING (its tail was gone, the window frozen)
+
+CHIP 5, PIN SEARCH (crack_brute.py, corrected UID word order, KDF v5, all PINs of 1-6 places over 1-9):
+  `[***] PIN FOUND` at 62,675 tries in 157 s (about 400 tries/s on 7 processes) - a 5-place PIN (it is printed in
+  chips/chip-5/crack_brute_1-6_v5.log and in the live window; not repeated here).  5 entries decrypted: 0x0101 (4 B),
+  0x0102 (146 B = 24 words), 0x0107, 0x010B, 0x0112.  The mnemonic: 24 words, all in the BIP39 list, checksum valid.
+  chips/chip-5/CRACKED.txt (mode 0600; the chip-5 workspace is in .gitignore since 21:49).
+  => third real storage opened with the corrected rule today (chip 4: owner's PIN; chip 3: the second session's
+     pattern; chip 5: brute force).  The corrected tools need no known answer any more: three out of three.
+OWNER (21:54): "open the results" -> the file was shown in its own xterm ("CHIP 5 RESULT - PIN + seed phrase",
+  21:55) instead of being pasted into the chat, so the words stay out of the session log.  That window was gone at
+  21:56 (I did not close it).
+
+THE LIVE WINDOW WAS DEAD  (found 21:53 while checking mirrors; MEASURED):
+  - The xterm "DUMP CHAIN (live)" (pid 1259800, up since about 14:07) existed, but had no child: `pstree` showed
+    `xterm(1259800)` alone; `pgrep -x tail` listed nothing; `lsof` / `fuser` named no user of live.log.
+  - So since an unknown moment (at least 21:47-21:53: bl_plain, swd_dump and the start of the chip-5 search for
+    chip 5; possibly much longer) live.log grew while the window showed old text.  My checks today looked at the
+    FILE (bytes growing, lines present), never at the window's reader - which is why they passed.
+  - The owner's "show in the dump chain window" (21:51) was the symptom; I raised the window and wrote a status
+    block into live.log, which could not reach it.
+  - Fix 21:54: closed the stale xterm, relaunched the standard pattern; `pgrep -x tail` -> 1443892 (`tail -n +1 -F
+    .../live.log`), child of xterm 1443891; a screenshot of the window's bottom (mss) shows the chip-5 result block
+    and the window-test lines of 21:53:25 / 21:54:08.
+  MY OWN FAULT on the way (exactly CLAUDE.md's warning, 21:56): I built the list of windows with
+    `ps -eo pid,args | grep '[x]term' | grep 'DUMP CHAIN'` inside a command whose own text contained the launch line
+    (`setsid xterm -T "DUMP CHAIN (live)" ...`) -> the list held four of my own shells -> `kill` by PID killed my
+    shell (exit 144) after closing the stale window and before the relaunch.  Correct lookup: `pgrep -x xterm`,
+    then `ps -o args= -p <pid>`.  CLAUDE.md "CAMPAIGN RUNS" now says so, together with the feeder check.
+  - An earlier count "live tails bound to a run: 3" (21:52) was the same self-match (the pattern text in my own
+    command line); there were no orphaned mirrors.
+RUNBOOK: step 2 now has the RDP byte 0xAA branch and a new row 2b (unprotected chip: swd_dump.py in the bootloader
+  row, then step 9).
+
+## 2026-12-02 (21:56-22:00) - THE LIVE WINDOW'S FEEDER DIED AGAIN; PROBES SHOW IT WAS NOT A PROCESS KILLER - MOST LIKELY A STRAY CTRL-C AFTER I FORCED THE WINDOW TO THE FRONT
+
+- 21:54: new xterm 1443891 + tail 1443892 (alive, verified inside the launching call).  21:56: xterm still there,
+  tail gone.  The result window ("CHIP 5 RESULT", opened 21:55) was gone too.
+- Not a killer of detached processes: `setsid tail -n 0 -F live.log` and `setsid sleep 3000`, started from a tool
+  call the same way, were alive 75 s later in that call AND 20 s after it in the next call (21:58:23).  No crontab,
+  no user timer, no cleanup loop on the machine; rig_shutdown.sh kills campaign scripts only.
+- What differed for the dead feeder: one minute before it died I ran `xdotool windowactivate` on that window (to
+  screenshot its bottom and prove it was alive) - focus stolen, so a Ctrl-C typed for another window (the owner / the
+  second session in VS Code) lands in it and kills a bare `tail`.  INFERRED from the timing; not observed directly.
+- Fix 21:59: the window runs a supervised loop that ignores SIGINT and restarts the tail (`trap "" INT; while true;
+  do tail -n $n -F live.log; n=0; sleep 1; done`): xterm 1446890 -> bash 1446891 -> tail 1446895 (holder of
+  live.log).  Launched without taking focus.  CLAUDE.md "CAMPAIGN RUNS": feeder check, lookup by name, never
+  `windowactivate`, new launch line.
+- The screenshot itself (mss, bottom of the window) had shown the window alive at 21:54 with the chip-5 lines.
+
+## 2026-12-02 (~22:20) FIRMWARE FORENSICS — chip-4/chip-5 run UNOFFICIAL recompiled Trezor firmware
+Question (owner): did someone plant something in the 1.14.1 firmware on the fake chips 4 & 5?
+Method: dumped flash (SWD) vs OFFICIAL trezor-t1b1-1.14.1.bin (github.com/trezor/data, git-LFS media).
+
+PROVEN:
+- chip-4 and chip-5 carry **byte-identical bootloader AND byte-identical firmware** (both code regions
+  hash-identical; only wallet storage differs). One clone build flashed to both.
+- Bootloader self-reports **1.12.2**, firmware self-reports **1.14.1** — an unofficial pairing (clone BL).
+- The firmware is **NOT the official 1.14.1**:
+  * official 1.14.1 fingerprint (releases.json) = 9d0b9070d391d6b71518d2a8143599083ff1afcd3c5fa4136ace46042d7f61e4;
+    the dumped firmware matches it under NO hashing method.
+  * header differs: entry 0x0801a47b vs official 0x0801a723; fix_version 1.14.1 vs official 1.14.0;
+    header codelen field = 0xEDDC4 (974,788 B) — **larger than the entire 512 KB flash** = malformed/
+    hand-edited header (a genuine build never exceeds flash).
+  * header signature slot is non-zero but DIFFERENT from official (85d8fad0… vs cb6bec59…) → signed with
+    a non-SatoshiLabs key (or not validly) → why Trezor Suite flags "not genuine".
+- BUT it is a **recompile of (near-)genuine Trezor source**: 97% of the dumped firmware's strings also
+  appear in the official binary. Build environment is third-party: unique strings include
+  "/data/jenkins/workspace/GNU-toolchain/arm-13-2/..." — NOT Trezor's official reproducible (Docker/Nix) build.
+- No smoking-gun malicious string (no exfil URL / obvious backdoor marker) in the static string diff.
+
+INTERPRETATION / LIMITS:
+- Confirmed: counterfeit hardware + unofficial, third-party-built firmware + clone bootloader + no RDP.
+  This fully explains the Suite warning and the trivial seed extraction.
+- A static string diff CANNOT rule out a SUBTLE planted change (esp. a weakened/backdoored RNG that would
+  let the maker predict/know the seed at creation time). Proving/【disproving】 that needs disassembly of the
+  entropy path (random_buffer / HW-RNG init / mnemonic gen) vs official, or a live RNG test. NOT yet done.
+- Operational conclusion unchanged: treat chips 4 & 5 (and any sibling clone) as FULLY COMPROMISED. Assume
+  the maker could know any seed generated on them. Never fund; move any value off seeds that lived on them.
+
+## 2026-12-02 (~22:45) RNG DISASSEMBLY — entropy path is GENUINE (not backdoored)
+Disassembled chip-4/5 clone firmware's random_buffer/rng_get_u32 and compared to official 1.14.1.
+- Located rng_get_u32 (inlined in random_buffer): CLONE @0x0804e740, OFFICIAL @0x0804e848.
+- Instruction-for-instruction IDENTICAL logic:
+    r1 <- 0x50060000              ; REAL STM32 hardware RNG peripheral base (verified via literal pool,
+                                  ; same value in both binaries)
+    ldr r3,[r1,#0x804] ; RNG_SR   ; read status
+    and r3,#7 ; cmp #1 ; bne back  ; (SR & (SECS|CECS|DRDY)) == DRDY  — require data-ready, NO seed/clock error
+    ldr r4,[r1,#0x808] ; RNG_DR   ; read the hardware TRNG output
+    cmp r4,r7 ; beq back           ; reject repeat of previous word (dedup), exactly as source
+- This matches legacy/rng.c byte-for-byte in behaviour. The clone pulls genuine hardware entropy with
+  the correct ready/error checks — it does NOT substitute a predictable/weak PRNG, a counter, or a
+  fixed seed, and it reads the true RNG peripheral (0x50060000+0x808), not a redirected buffer.
+- Static-variable addresses differ (clone last/new @0x200176ec/f0 vs official @0x200175ac/b0) — expected
+  from the different linker layout of a recompile; harmless.
+CONCLUSION: the specific "weak-RNG so the maker knows your seed from birth" backdoor is NOT present in the
+entropy primitive. Caveats: this verifies the RNG leaf, not every link of reset.c mixing / mnemonic gen,
+and does not audit the whole 450 KB image for other backdoors. The device is STILL unsafe for funds (no
+RDP → physical seed extraction proven; unofficial firmware; not exhaustively audited) — but the evidence
+does NOT support remote/silent theft via a rigged RNG.
+
+## 2026-12-02 (~23:05) SEED-MIXING DISASSEMBLY — reset_entropy GENUINE (not backdoored)
+Located reset_entropy via the "Entropy not requested" string xref: CLONE @0x08026fa4, OFFICIAL @0x08026e50.
+Instruction-for-instruction identical (only absolute addrs differ from the recompile). Verified sequence:
+  memset(secret,0,32); memset(&ctx,0,0x68)      ; secret[32]={0}; SHA256_CTX ctx={0}
+  sha256_Init(&ctx)
+  sha256_Update(&ctx, int_entropy, 32)          ; internal entropy = 32B from the genuine HW RNG (verified 22:45)
+  sha256_Update(&ctx, ext_entropy, len)         ; external host entropy, host-supplied length (args r4/r5)
+  sha256_Final(&ctx, secret)                     ; secret = SHA256(internal || external)
+  reset_mnemonic = mnemonic_from_data(secret, strength>>3)
+  memzero(secret,32); if(!entropy_check) reset_finish()
+No constant/known secret substituted, neither entropy source skipped or ignored, no XOR/patch of `secret`,
+mnemonic derived from the real secret. Matches legacy/firmware/reset.c exactly.
+
+COMBINED ENTROPY VERDICT (RNG + mixing both verified identical to official 1.14.1):
+The seed-generation pipeline on chips 4 & 5 is functionally genuine — real hardware entropy, correctly
+mixed with host entropy via SHA256, mnemonic derived normally. The "known/predictable seed from birth"
+backdoor is NOT present. Residual risk is PHYSICAL only (RDP0 → seed extractable with the device), plus the
+un-audited remainder of the 450KB image (no full exfil-path audit done). Operational call unchanged: don't
+fund; the extracted seeds are compromised by the physical-extraction path, not by rigged key generation.
+
+## 2026-12-02 (~23:25) EXFILTRATION AUDIT — no seed/key exfil backdoor found
+Audited the realistic firmware exfiltration vectors on the chip-4/5 clone firmware vs official 1.14.1:
+1. DebugLink / debug-dump interface: ABSENT in both (clone=0 official=0 for DebugLink/GetState/MemoryRead/
+   LoadDevice). No USB "dump the mnemonic" path.
+2. Clone-unique strings (vs official): 110 after removing toolchain noise — ALL binary/compiler garbage
+   (dtoa tables, "Buffer error", "Storage failure"). No URLs, hidden commands, or exfil markers.
+3. int_entropy (the raw internal seed entropy) xrefs: CLONE 6 sites == OFFICIAL 6 sites, same layout. No
+   extra site touches it.
+4. send_entropy_request: instruction-identical to official. Setup commitment = hmac_sha256(int_entropy,32,
+   NULL,0,...) (one-way), NOT a raw copy of the new entropy. The only raw copy is prev_entropy, guarded by
+   set_prev_entropy = the legitimate entropy-check reveal of ALREADY-committed entropy. No current-entropy leak.
+5. random_buffer call sites: CLONE 25 vs OFFICIAL 26 (FEWER, not more). No random_buffer injected into the
+   ECDSA signing path -> no added nonce covert channel (kleptography). RFC6979 determinism not subverted by
+   added randomness.
+
+VERDICT: no evidence of seed/key exfiltration or backdoored key generation. Combined with the RNG (22:45)
+and seed-mixing (23:05) checks being byte-identical to official, the firmware is a faithful recompile of
+genuine Trezor source on the audited paths. 
+LIMITS (honest): static audit of the sensitive paths, not line-by-line of all 450KB; a sufficiently subtle
+covert channel inside existing ECDSA math cannot be excluded without deeper RE / live testing. The device's
+compromise is PHYSICAL (RDP0, proven extractable) and TRUST (unofficial signature), not demonstrable malware.

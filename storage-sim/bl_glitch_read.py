@@ -399,8 +399,8 @@ def main():
     try:
         for i in range(1, SHOTS + 1):
             try:
-                if nxt() >= END:
-                    print('[=] every byte of the set is read - stopping', flush=True); break
+                if nxt() >= END and pi[0] >= len(PLAN):   # the plan runs first; only then is a covered set the end
+                    print('[=] every byte of the set is read and the plan is used up - stopping', flush=True); break
                 if RESET_EVERY and not fresh_sync():
                     nofresh += 1
                     print('[.] shot %d: no fresh bootloader after the NRST pulse -> full resync' % i, flush=True)

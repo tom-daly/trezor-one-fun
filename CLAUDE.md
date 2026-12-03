@@ -80,6 +80,25 @@ without the FINDINGS entry.
   then CONFIRM the window moves: `live.log` must grow between two checks while
   the run progresses (it sat blind for two runs on 2026-11-30, and again from
   12:37 to 19:00 that day through eight runs).
+- A growing `live.log` is NOT enough: the window is `-hold`, so it OUTLIVES its
+  tail. On 2026-12-02 (noticed 21:53) the xterm was up and `live.log` grew
+  through three runs while NO process read it - the window showed old text and
+  the owner asked "show in the dump chain window". So also check the feeder
+  before a run: `pgrep -x tail` must list a `tail -n … -F .../live.log` and
+  `fuser storage-sim/glitch-results/live.log` must name it. Look processes up by
+  NAME (`pgrep -x xterm`, `pgrep -x tail`) and read the title with
+  `ps -o args= -p <pid>` - never build a PID list with a pattern that contains
+  the title or the launch command: on 2026-12-02 21:56 a `ps | grep 'DUMP CHAIN'
+  | kill` list included my own shell (its command line held the launch command)
+  and killed it (exit 144) before the relaunch ran. If the tail is gone: close
+  that xterm by the PID from `pgrep -x xterm`, then relaunch the pattern below.
+- A bare `tail` in that window dies on a stray Ctrl-C. The feeder died again at
+  about 21:55 on 2026-12-02, one minute after I forced the window to the front
+  with `xdotool windowactivate` (to screenshot it) - most likely a Ctrl-C meant
+  for another window; detached probe processes started the same way survived.
+  So: NEVER `windowactivate` the live window (it steals keystrokes); `windowraise`
+  only if it must be visible. The launch pattern below is a supervised loop that
+  ignores Ctrl-C and restarts the tail if it ever exits.
 - EASIEST, and the default from now on: run the command THROUGH
   `storage-sim/livewrap.sh <run.log> <command ...>` (from storage-sim). It tees
   the full log, filters the terminal, and starts exactly one PID-bound mirror that
@@ -88,7 +107,9 @@ without the FINDINGS entry.
   gnome-terminal (its client exits and the server owns the window, so it can't
   be verified and kept going stale). With
   `DISPLAY=:1 XDG_RUNTIME_DIR=/run/user/1000 DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/1000/bus`:
-  `setsid xterm -T "DUMP CHAIN (live)" -geometry 140x44 -fa Monospace -fs 10 -bg black -fg cyan -hold -e bash -lc "tail -n +1 -F /home/tdaly/trezor-btc/storage-sim/glitch-results/live.log" &`
+  `setsid xterm -T "DUMP CHAIN (live)" -geometry 140x44 -fa Monospace -fs 10 -bg black -fg cyan -hold -e bash -lc 'trap "" INT; n="+1"; while true; do tail -n $n -F /home/tdaly/trezor-btc/storage-sim/glitch-results/live.log; n=0; sleep 1; done' > /dev/null 2>&1 < /dev/null &`
+  (since 2026-12-02 21:59; prints the whole log once, then follows, survives Ctrl-C. Before that:
+  `-e bash -lc "tail -n +1 -F /home/tdaly/trezor-btc/storage-sim/glitch-results/live.log" &`)
 - Don't leave orphaned follow-terminals or stacked mirrors: kill the tail by
   explicit PID at run end and session shutdown (13 were left dangling on
   2026-11-29/30).

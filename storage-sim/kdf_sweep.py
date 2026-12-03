@@ -10,6 +10,12 @@ and no re-parameterisation will help - a cleaner read is needed.
 No hardware, no risk. Reuses decrypt_storage.parse_items + bl_norcow_parse.
 
   kdf_sweep.py <storage_image> --pin <digits> --uid <hex> --otp3 <hex>
+
+UID WORD ORDER (2026-12-02 21:10): this tool hashes --uid as given. The firmware reads the UID words from
+0x1FFF7A18 down (ST desig_get_unique_id: UID[0] = 0x1FFF7A18 word, then 0x1FFF7A14, then 0x1FFF7A10), so a
+UID copied from a memory dump of 0x1FFF7A10 must have its three words reversed FIRST (uid[8:12] + uid[4:8] +
+uid[0:4]), e.g. with decrypt_storage.hw_salt_from_dump().  Hashing the dump order gave the false negatives
+of 2026-12-02 on two real chips.
 """
 import argparse, hashlib, sys, time
 from Crypto.Cipher import ChaCha20_Poly1305

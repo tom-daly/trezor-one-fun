@@ -7,11 +7,15 @@ KEK/KEIV from a candidate PIN (or brute-force a range), check the PVC,
 decrypt the protected entries with the recovered DEK, print the mnemonic.
 
 Usage:
-  known PIN:   decrypt_storage.py storage.bin --pin 4179 --uid <hex> [--otp3 <hex>]
+  known PIN:   decrypt_storage.py storage.bin --pin <PIN> --uid <hex> [--otp3 <hex>]
   brute-force: decrypt_storage.py storage.bin --brute 0000-9999 --uid <hex> [--otp3 <hex>]
 
 For the real locked device: --uid/--otp3 come from the dump/OTP read,
 and the sector image comes from the glitch-2 flash dump at 0x08008000.
+
+--uid is the 12 bytes AS READ from 0x1FFF7A10.  Since 2026-12-02 21:10 the three UID words are
+reversed here before hashing (hw_salt_from_dump): the firmware reads them from 0x1FFF7A18 down.
+Until that fix every run of this tool hashed the dump order and could never match a real device.
 """
 import argparse
 import hashlib
@@ -92,16 +96,41 @@ def decrypt_entry(key: int, data: bytes, dek: bytes):
         return None
 
 
+def hw_salt_from_dump(uid: bytes, otp3: bytes, firmware_order: bool = False) -> bytes:
+    """hardware_salt exactly as the Trezor One firmware computes it, from the two inputs AS DUMPED.
+
+    trezor.c collect_hw_entropy(): desig_get_unique_id((uint32_t *)HW_ENTROPY_DATA), then OTP block 3
+    at offset 12; storage_init hashes the 44 bytes.  The ST routine fills the three UID words from
+    the TOP address down - read out of both the 1.13.1-based and the 1.14.1 firmware images on
+    2026-12-02 (official 1.14.1 at 0x0804FAE0):
+        UID[0] = *(uint32_t *)0x1FFF7A18, UID[1] = *(uint32_t *)0x1FFF7A14, UID[2] = *(uint32_t *)0x1FFF7A10
+    A dump of 0x1FFF7A10 starts with the 0x1FFF7A10 word, so its three words must be REVERSED before
+    hashing.  Hashing the dump order gives a wrong salt and a silent negative: it cost a day on two
+    chips (chip 3: every search of 2026-12-02; chip 4: 1,195,740 tries).  With the words reversed the
+    owner's PIN opened both storages (FINDINGS 2026-12-02 21:06).  firmware_order=True: the caller
+    already supplies the words the way the firmware reads them.
+    """
+    if len(uid) != 12 or len(otp3) != 32:
+        raise ValueError('hw_salt_from_dump needs 12 UID bytes and 32 OTP block 3 bytes')
+    if not firmware_order:
+        uid = uid[8:12] + uid[4:8] + uid[0:4]
+    return hashlib.sha256(uid + otp3).digest()
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument('image')
     ap.add_argument('--pin')
     ap.add_argument('--brute', help='PIN range like 0000-9999')
-    ap.add_argument('--mask', help="known-digit mask, '?' = unknown, e.g. 12345678?? "
-                                    "or 1?3?5?7?9? (only the ? positions are brute-forced)")
+    ap.add_argument('--mask', help="known-digit mask, '?' = unknown "
+                                    "(only the ? positions are brute-forced)")
     ap.add_argument('--alphabet', default='123456789',
                     help="digits tried for each '?' (Trezor keypad is 1-9; use 0123456789 to include 0)")
-    ap.add_argument('--uid', required=True, help='12-byte UID hex')
+    ap.add_argument('--uid', required=True,
+                    help='12-byte UID hex AS READ from 0x1FFF7A10 (memory order); the three words are '
+                         'reversed here, which is the order the firmware hashes them in (see hw_salt_from_dump)')
+    ap.add_argument('--uid-firmware-order', action='store_true',
+                    help='the --uid hex is already in the firmware order (0x1FFF7A18, 0x1FFF7A14, 0x1FFF7A10 word)')
     ap.add_argument('--otp3', default='ff' * 32, help='OTP block 3 hex')
     ap.add_argument('--kdf', choices=['auto', 'v4', 'v5', 'both'], default='auto',
                     help='which key-derivation to try: auto=by storage version, '
@@ -129,8 +158,8 @@ def main():
     if K_EDEK_PVC not in items or len(items[K_EDEK_PVC]) != 60:
         sys.exit('missing/bad (0,2) EDEK entry')
 
-    hw_salt = hashlib.sha256(bytes.fromhex(args.uid) +
-                             bytes.fromhex(args.otp3)).digest()
+    hw_salt = hw_salt_from_dump(bytes.fromhex(args.uid), bytes.fromhex(args.otp3),
+                                firmware_order=args.uid_firmware_order)
 
     candidates = []
     total = None

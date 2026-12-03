@@ -210,6 +210,9 @@ typedef struct {
   const char *alphabet;
   int kdf_override; /* 0=auto, 4, or 5 */
   int bench;        /* benchmark N candidates then exit (0 = off) */
+  int uid_dump_order; /* 1 = --uid is a memory dump of 0x1FFF7A10: reverse its three words before
+                         hashing (the firmware's desig_get_unique_id stores the 0x1FFF7A18 word first).
+                         Without this flag the hex must already be in that firmware order. */
 } crack_cfg_t;
 
 static inline void crack_cfg_defaults(crack_cfg_t *c) {
@@ -238,6 +241,7 @@ static inline int crack_cfg_parse(int argc, char **argv, crack_cfg_t *c) {
     else if (!strcmp(a, "--alphabet")) c->alphabet = NEXT();
     else if (!strcmp(a, "--kdf")) { const char *v = NEXT(); c->kdf_override = atoi(v); }
     else if (!strcmp(a, "--bench")) c->bench = atoi(NEXT());
+    else if (!strcmp(a, "--uid-dump-order")) c->uid_dump_order = 1;
     else { fprintf(stderr, "unknown arg: %s\n", a); return -1; }
 #undef NEXT
   }
@@ -253,6 +257,18 @@ static inline int crack_build_target(const crack_cfg_t *c,
     fprintf(stderr, "--uid must be 12 bytes hex\n"); return -1; }
   if (hex2bin(c->otp3_hex, otp3, 32) != 32) {
     fprintf(stderr, "--otp3 must be 32 bytes hex\n"); return -1; }
+  if (c->uid_dump_order) {
+    /* The Trezor One firmware does NOT hash the UID in memory order: ST's desig_get_unique_id()
+     * stores *(uint32_t *)0x1FFF7A18 first, then 0x1FFF7A14, then 0x1FFF7A10 (read out of the
+     * 1.13.1 and 1.14.1 firmware images on 2026-12-02).  A dump of 0x1FFF7A10 starts with the
+     * 0x1FFF7A10 word, so its three words are reversed here.  Hashing the dump order gives a
+     * wrong hardware salt and a silent negative (FINDINGS 2026-12-02 21:06). */
+    uint8_t r[12];
+    memcpy(r, uid + 8, 4);
+    memcpy(r + 4, uid + 4, 4);
+    memcpy(r + 8, uid, 4);
+    memcpy(uid, r, 12);
+  }
 
   uint8_t edek[60];
   int version = 5;
