@@ -1,5 +1,7 @@
 # Runbook — dump & crack a new chip via the UART Read-Memory glitch
 
+> Scripts and sibling docs referenced here live in `../storage-sim/`; run the commands from `storage-sim/`.
+
 End-to-end procedure for recovering the owner's PIN/seed from a locked (behavioral-RDP1)
 STM32F2 Trezor One **TEST** chip using the bootloader **Read Memory** voltage-glitch, then the
 offline PIN crack. Method/params only — put no device UID/OTP/PIN/seed in this file.

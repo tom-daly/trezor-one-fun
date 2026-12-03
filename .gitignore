@@ -67,3 +67,18 @@ storage-sim/glitch-results/*.log
 storage-sim/glitch-results/*.out
 storage-sim/glitch-results/bl_partial_*.txt
 trezor-firmware-legacy-v1.14.1/
+
+# stub build artifacts (sources kept: *.S *.ld *.c Makefile)
+storage-sim/flashstub/*.elf
+storage-sim/romstub/build/
+storage-sim/romstub/*.elf
+storage-sim/romstub/*.map
+storage-sim/bin/*.lines
+storage-sim/bin/*.sym
+# generated ROM disassembly/analysis (regenerable via analyze_rom.py/rom_signals.py)
+storage-sim/glitch-results/sysmem_*.txt
+# runtime stop-flags
+storage-sim/glitch-results/*.stop
+# large public reference PDFs (freely downloadable from ST)
+docs/pm0059/
+docs/rm0033/
