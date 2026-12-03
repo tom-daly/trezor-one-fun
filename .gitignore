@@ -66,3 +66,4 @@ storage-sim/glitch-results/*.csv
 storage-sim/glitch-results/*.log
 storage-sim/glitch-results/*.out
 storage-sim/glitch-results/bl_partial_*.txt
+trezor-firmware-legacy-v1.14.1/

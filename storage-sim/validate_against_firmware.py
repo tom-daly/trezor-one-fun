@@ -11,7 +11,7 @@ Run: /home/tdaly/.cwvenv/bin/python storage-sim/validate_against_firmware.py
 """
 import os, sys, hashlib, struct
 
-FW = '/home/tdaly/trezor-btc/trezor-firmware-legacy-v1.13.1/storage/tests/c'
+FW = os.environ.get('FW_DIR', '/home/tdaly/trezor-btc/trezor-firmware-legacy-v1.13.1/storage/tests/c')
 SIM = '/home/tdaly/trezor-btc/storage-sim'
 sys.path.insert(0, FW)                       # harness storage.py (drives libtrezor-storage.so)
 sys.path.insert(0, SIM)                      # our bl_norcow_parse + decrypt_storage
@@ -50,12 +50,18 @@ def main():
     TEST_PIN = '1357924680'
     WRONG    = '1357924681'
 
+    VER = int(os.environ.get('TZ_VER', '5'))
     s = Storage('libtrezor-storage.so')
     s.init(TEST_SALT)                         # storage_init: hardware_salt = SHA256(TEST_SALT)
     assert s.unlock(''), 'fresh storage should unlock with empty PIN'
-    assert s.change_pin('', TEST_PIN), 'firmware change_pin failed'
+    # change_pin API differs: <=v5 harness takes (oldpin, newpin); v6 (1.14.1) takes (newpin) after unlock
+    try:
+        ok_cp = s.change_pin(TEST_PIN) if VER >= 6 else s.change_pin('', TEST_PIN)
+    except (ValueError, TypeError):
+        ok_cp = s.change_pin('', TEST_PIN) if VER >= 6 else s.change_pin(TEST_PIN)
+    assert ok_cp, 'firmware change_pin failed'
     assert s.unlock(TEST_PIN), 'firmware itself cannot unlock the PIN it just set?!'
-    print(f'[+] firmware set PIN {TEST_PIN} and unlocks it (real 1.13.1 code).')
+    print(f'[+] firmware set PIN {TEST_PIN} and unlocks it (real firmware code, v{VER}).')
 
     flash = bytes(s.flash_buffer.raw)
     edek = extract_edek_pvc(flash)
@@ -63,8 +69,8 @@ def main():
     print(f'[+] extracted firmware-written EDEK_PVC (60B): {edek.hex()}')
 
     hw_salt = hashlib.sha256(TEST_SALT).digest()   # == firmware hardware_salt
-    ok   = D.try_pin(TEST_PIN, hw_salt, edek, version=5)
-    bad  = D.try_pin(WRONG,    hw_salt, edek, version=5)
+    ok   = D.try_pin(TEST_PIN, hw_salt, edek, version=int(os.environ.get('TZ_VER','5')))
+    bad  = D.try_pin(WRONG,    hw_salt, edek, version=int(os.environ.get('TZ_VER','5')))
     print(f'[.] our decrypt_storage.try_pin: correct PIN -> {"MATCH" if ok else "fail"}; '
           f'wrong PIN -> {"MATCH(!)" if bad else "reject"}')
     if not (ok and not bad):
@@ -93,7 +99,7 @@ def main():
     print(f'[.] firmware-encrypted entry 0x{APP_KEY:04X} decrypted by OUR DEK -> '
           f'{"MATCHES plaintext" if pt == SECRET else "MISMATCH"}')
     if pt == SECRET:
-        print('\n[*** VALIDATED] entire decrypt chain reproduces actual 1.13.1 firmware:\n'
+        print(f'\n[*** VALIDATED] entire decrypt chain reproduces actual firmware (storage v{VER}):\n'
               '    PIN -> kek/keiv -> EDEK_PVC verify -> DEK -> ChaCha20-Poly1305 entry decrypt.\n'
               '    correct PIN verifies, wrong PIN rejected, and app data round-trips.')
         return 0
