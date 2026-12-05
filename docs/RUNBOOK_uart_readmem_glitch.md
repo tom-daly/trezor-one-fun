@@ -16,7 +16,7 @@ Sources this consolidates: `bl_glitch_read.py` (recipe), `RDP1_TO_DUMP.md` (chip
 > ~19,700 at 36 ns), keep `S2_STOP_BARE=1` always, run `opt_check.py` after **every** stage, and get
 > the owner's OK before glitching a chip whose storage you still need. See [[test-chip-changed-by-glitching]].
 
-**Checked against the bench record of 2026-12-02 (14:00–19:40); corrections are marked "(corrected)".**
+**Checked against the bench record of 2026-12-02 (11:37–19:40, incl. the morning flip history cited in §1.4); corrections are marked "(corrected)".**
 
 ---
 
@@ -26,7 +26,7 @@ Sources this consolidates: `bl_glitch_read.py` (recipe), `RDP1_TO_DUMP.md` (chip
 |---|---|---|---|
 | 1 | Rig on the bus | `lsusb` | ChipWhisperer (2b3e:ace2), FTDI, Saleae analyzer, ST-Link, Pico all listed |
 | 2 | **State of the chip** | `opt_check.py` (read-only) | option register reads `0x0FFF..ED` with RDP byte **0xFF**; RDP byte **0xCC = real RDP2 → stop, see §0**; RDP byte **0xAA = level 0, unprotected → do NOT fire; go to row 2b** |
-| 2b | Unprotected chip (RDP byte 0xAA) | `NAME=chip-N ./livewrap.sh <log> … swd_dump.py` | whole flash, OTP, UID, option bytes read over SWD in 5 s; both storage sectors read twice: `IDENTICAL`. Then jump to step 9. (chip 4 and chip 5, 2026-12-02. If `opt_check.py` says the debugger does not attach right after a swap, run it again once, or `bl_plain.py`: at level 0 its Read Memory answers **with data and no glitch**.) |
+| 2b | Unprotected chip (RDP byte 0xAA) | `NAME=chip-N ./livewrap.sh <log> … swd_dump.py` | whole flash, OTP, UID, option bytes read over SWD in 5 s; both storage sectors read twice: `IDENTICAL`. Then jump to step 9. (chip 4 and chip 5, 2026-12-02. If `opt_check.py` says the debugger does not attach right after a swap, run it again once, or `bl_plain.py`: at level 0 its Read Memory answers **with data and no glitch**.) **CAUTION: `0xAA` is safe here only on a chip you have NOT yet fired. The dangerous glitch class also drives RDP → `0xAA` as a mass-erase (top warning, §5) — so an `0xAA` that appears mid- or post-campaign is an erased chip, storage gone, not a factory-unprotected part. Compare against the step-2 baseline before trusting it.** |
 | 3 | Bootloader reachable | `bl_plain.py` | `0x7F → 0x79`, Get, Get ID `0x0411`, Read Memory → `0x1F` |
 | 4 | UART timing | `WC_RESET=1 WC_N=60 ./livewrap.sh <log> … bl_window_check.py` | command pair ends **181.9 µs** after the trigger edge |
 | 5 | **Locate the pulse length** | `./bl_length_scan.sh` (≈ 15 min) | one length gives clean flips ("READ … 256 bytes"); every flip already continues the dump |
@@ -100,6 +100,7 @@ branch). Then address/count stages, then the data clocks out on TX.
 |---|---|---|---|---|
 | 166.67 MHz (6 ns) | 180.0–181.5 µs | 6 (36 ns) | w40 / off −45 | enable_only, crowbar hp+lp; **flipped 11:37–12:46 only** |
 | 181.80 MHz (5.5 ns) | 180.0–181.75 µs (ext 32724–33042) | 6 (33 ns) | w40 / off −45 | same; flipped 13:58–14:34 (storage, OTP, UID) and 15:39–15:45 |
+| 171.4 MHz (5.8 ns) | 180.0–181.75 µs | 6 (35 ns) | w40 / off −45 | same; flipped ~1 per 280 shots from 13:58 (alongside 33 ns) |
 | any | — | **7 at 166.67 MHz = 42 ns: never** | | the bare-ACK / option-byte class |
 
 The length is `REPEAT / clkgen`: other lengths are made by changing the clkgen at REPEAT 6

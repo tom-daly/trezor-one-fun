@@ -1,10 +1,20 @@
 # STM32F205 Glitching and Memory Extraction Tools
 
-> **Start here: [`PROJECT.md`](PROJECT.md)** — the current method (Joe Grand RDP2→RDP1 downgrade +
-> SRAM-payload flash dump), the current blocker, and the reading order for the living docs
-> (`storage-sim/wiring-current.md`, `storage-sim/FINDINGS.md`). The `trezor_fun.py` flow below is
-> the original 2026-10-05 approach; those scripts are no longer at the repo root and the flow is
-> superseded.
+> **Start here: [`PROJECT.md`](PROJECT.md)** — the project map: current method, current blocker, and
+> the reading order for the living docs (`storage-sim/wiring-current.md`, `storage-sim/FINDINGS.md`).
+>
+> **Current method (as of 2026-12-02):** the **UART bootloader Read-Memory voltage glitch** — glitch
+> the STM32 ROM bootloader's `rdp_is_active` check on each Read Memory command to dump flash/OTP/UID
+> over USART1, then crack the PIN offline. This replaced the earlier Joe Grand RDP2→RDP1 downgrade +
+> SRAM-payload dump, which is now history on the test chip (see PROJECT.md). The full end-to-end
+> procedure — rig, window/length location, dump, verify, and offline crack — is the runbook:
+> **[`docs/RUNBOOK_uart_readmem_glitch.md`](docs/RUNBOOK_uart_readmem_glitch.md)**.
+>
+> **Scope:** the chain is proven end-to-end on a **TEST chip** at behavioral RDP1. The one open step
+> for the owner's real RDP2 device is RDP2 → the level-1 state, which has no controlled recipe yet.
+>
+> The `trezor_fun.py` SWD flow below is the original 2026-10-05 approach; those scripts are no longer
+> at the repo root and the flow is superseded — kept for historical reference only.
 
 This toolkit provides utilities for voltage glitching STM32F205 microcontrollers to bypass Read Protection (RDP) and extract memory contents.
 
@@ -79,14 +89,22 @@ The entry containing the encrypted PIN and related cryptographic material is loc
 | 0x38 | 8 bytes | PVC | PIN Verification Code |
 
 ### Additional Requirements for PIN Recovery
-To decrypt the PIN storage entry, you also need:
-1. **Hardware Salt**: 44 bytes from OTP (One-Time Programmable) memory at address `0x1FFF7800-0x1FFF782B`
-2. **PIN Derivation**: Uses PBKDF2-SHA256 with 10,000 iterations
-3. **Encryption**: ChaCha20-Poly1305 for EDEK/ESAK decryption
+To decrypt the PIN storage entry, you also need (authoritative detail + tooling: runbook §4):
+1. **Hardware Salt**: `SHA256(UID[12] ‖ OTP_block3[32])` — the 12-byte device UID (at `0x1FFF7A10`)
+   and the 32-byte OTP randomness block 3 (at `0x1FFF7860`). **The UID's three 32-bit words must be
+   hashed in the order the firmware reads them (`0x1FFF7A18` word first), i.e. word-reversed vs a raw
+   memory dump of `0x1FFF7A00`.** Hashing the dump order silently never matches — this was the cause
+   of every "PIN not found" on 2026-12-02. The corrected tools reverse the words for you.
+2. **PIN Derivation (KDF depends on storage version):**
+   - **v4** (test storage from `make_storage.py`): `PBKDF2-HMAC-SHA256(pin, hw_salt‖storage_salt, 10000, dkLen=44)` → `kek=dk[:32]`, `keiv=dk[32:44]`.
+   - **v5 / v6** (FW 1.13.1 / 1.14.1; Trezor One no-SE path is byte-identical): `PBKDF2-HMAC-SHA256(pin, hw_salt‖storage_salt, 20000, 32B)`, `keiv = 12 zero bytes`.
+3. **Encryption**: ChaCha20-Poly1305 (IETF, no AAD) over the `ekeys`; PIN is correct iff the first 8
+   tag bytes == PVC, which yields the DEK.
 
 ### Memory Locations
-- **Flash Storage**: Entries stored in main flash memory (0x08000000+)
-- **OTP Memory**: Hardware salt at 0x1FFF7800 (44 bytes)
+- **Flash Storage**: NORCOW entries in main flash; active storage sector 2 at `0x08008000` (16 KB)
+- **OTP Memory**: randomness block 3 at `0x1FFF7800`; the 32 salt bytes live at offset `0x60` = `0x1FFF7860`
+- **UID**: 12 bytes at `0x1FFF7A10` (word-reversed for hashing — see PIN Recovery above)
 - **Option Bytes**: RDP settings at 0x40023C14 (not related to PIN storage)
 
 
